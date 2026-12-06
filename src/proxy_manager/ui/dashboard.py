@@ -53,6 +53,7 @@ class Dashboard(QScrollArea):
         speed, speed_layout = card("整体速度", "3X-UI · 面板整体收发速率")
         self.speed = text_label("", "reading")
         self.panel_status = text_label("", "muted")
+        self.configure_panel = QPushButton("配置 3X-UI 面板")
         self.chart = TrafficChart("近 15 分钟 · Mbps", colors=("#2166d9", "#00859d"), grid=True,
                                   legend=("下载", "上传"))
         self.chart.setMinimumHeight(185)
@@ -60,14 +61,17 @@ class Dashboard(QScrollArea):
         speed_layout.addWidget(self.speed)
         speed_layout.addWidget(self.chart, 1)
         speed_layout.addWidget(self.panel_status)
+        speed_layout.addWidget(self.configure_panel, alignment=Qt.AlignmentFlag.AlignLeft)
         panels.addWidget(speed, 2)
 
         billing, billing_layout = card("VPS 流量", "KiwiVM · 当前计费周期")
         self.used = text_label("—", "reading")
         self.billing_ring = UsageRing()
+        self.configure_vps = QPushButton("配置 VPS 连接")
         self.billing_summary = text_label("", "muted")
         self.billing_stamp = text_label("", "muted")
         self.renewal = text_label(renewal_text(None), "reading")
+        billing_layout.addWidget(self.configure_vps, alignment=Qt.AlignmentFlag.AlignLeft)
         billing_layout.addWidget(self.billing_ring)
         billing_layout.addWidget(self.used)
         billing_layout.addWidget(self.billing_summary)
@@ -99,9 +103,15 @@ class Dashboard(QScrollArea):
         layout.addStretch()
 
     def show_panel(self, monitor):
-        self.panel_status.setText(monitor.message)
-        self.system_stamp.setText(f"3X-UI 面板 · 最近成功更新 {local_stamp(monitor.stamp)}")
+        connected = monitor.credentials is not None
         status = monitor.status
+        self.configure_panel.setVisible(not connected)
+        self.system_details.setVisible(connected)
+        self.speed.setVisible(connected)
+        self.chart.setVisible(connected)
+        self.panel_status.setText(monitor.message)
+        self.system_stamp.setVisible(monitor.stamp is not None)
+        self.system_stamp.setText(f"3X-UI · 最近成功更新 {local_stamp(monitor.stamp)}")
         if status:
             capacities = (status.memory, status.swap, status.disk)
             readings = [(status.cpu, None)] + [
@@ -137,6 +147,11 @@ class Dashboard(QScrollArea):
         if not any(value is not None for value in billing.values()):
             service_stamp, live = panel.latest_kiwi.get(KiwiVMEndpoint.LIVE_SERVICE_INFO, (None, {}))
             billing = live.get("service", {}).get("billing") or {}
+        configured = bool(panel.profile.veid)
+        self.configure_vps.setVisible(not configured)
+        self.billing_ring.setVisible(configured)
+        self.billing_stamp.setVisible(bool(billing))
+        self.used.setVisible(bool(billing))
         _, _, _, usage = billing_values(billing)
         used = billing.get("raw_used_bytes")
         quota = billing.get("raw_quota_bytes")
@@ -145,7 +160,7 @@ class Dashboard(QScrollArea):
         self.billing_ring.show_usage(usage)
         self.billing_summary.setText(
             f"剩余 {display_gb(remaining)} · 额度 {display_gb(quota)}"
-            if billing else "暂无计费数据"
+            if billing else "暂无计费数据" if configured else "填写 KiwiVM VEID 和 API Key 后查看流量。"
         )
         self.billing_stamp.setText(
             f"下次重置  {local_stamp(billing.get('reset_timestamp'))}\n"

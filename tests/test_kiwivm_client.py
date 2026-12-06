@@ -16,7 +16,7 @@ from proxy_manager.provider.kiwivm_parser import KiwiVMError
 from proxy_manager.security.vps_credentials import KiwiVMCredential
 
 SECRET = "fake-kiwi-SPECIAL+&key/only"
-CREDENTIAL = KiwiVMCredential("002209977", SECRET)
+CREDENTIAL = KiwiVMCredential("00424242", SECRET)
 BASE = "https://api.64clouds.com/v1/"
 SERVICE_URL = BASE + "getServiceInfo"
 
@@ -52,7 +52,7 @@ def test_allowed_calls_use_fixed_form_post(respx_mock, monkeypatch, method, endp
     assert SECRET not in str(call.request.url)
     assert call.request.headers["content-type"] == "application/x-www-form-urlencoded"
     assert parse_qs(call.request.content.decode("ascii")) == {
-        "veid": ["2209977"], "api_key": [SECRET],
+        "veid": ["424242"], "api_key": [SECRET],
     }
 
 

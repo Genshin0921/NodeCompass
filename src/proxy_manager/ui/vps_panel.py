@@ -83,10 +83,6 @@ class VpsPanel(QWidget):
         layout.addWidget(self.api_status)
         layout.addWidget(self.ssh_status)
         self.tabs = QTabWidget()
-        self.settings_scroll = QScrollArea()
-        self.settings_scroll.setWidgetResizable(True)
-        self.settings_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self.settings_scroll.setWidget(self.settings)
         overview_scroll = QScrollArea()
         overview_scroll.setWidgetResizable(True)
         overview_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -137,6 +133,7 @@ class VpsPanel(QWidget):
     def _status(self, message):
         self.ssh_message = message
         self.ssh_status.setText(message)
+        self.settings.connection_status.setText(message)
 
     def _show_pin(self):
         try:
@@ -207,7 +204,9 @@ class VpsPanel(QWidget):
             proposed = self.settings.read(self.profile)
             profile = self.repo.prepare(proposed)
             fields = self.settings.fields
-            key, password, phrase = (fields[name].text() for name in ("api_key", "password", "passphrase"))
+            key = fields["api_key"].text()
+            password = fields["password"].text() if profile.auth_method == "password" else ""
+            phrase = fields["passphrase"].text() if profile.auth_method == "private_key" else ""
             if key and not profile.veid:
                 raise ValueError("missing_veid")
             if (password or phrase) and not profile.ssh_host:

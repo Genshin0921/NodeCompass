@@ -1,5 +1,8 @@
 from unittest.mock import Mock
 
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHeaderView
+
 from proxy_manager.provider.panel_client import PanelClient, PanelCredentials, PanelError, PanelRows
 from proxy_manager.ui import panel_inventory
 from proxy_manager.ui.panel_inventory import CITY_COLUMN, DATA_COLUMN, GROUP_COLUMN, ONLINE_COLUMN, SPEED_COLUMN, PanelInventory
@@ -64,6 +67,44 @@ def test_client_rates_and_qr_lock_to_the_selected_node(qtbot, monkeypatch):
     assert inventory.table.rowCount() == 0
     assert inventory.shutdown()
 
+
+
+def test_subscription_action_follows_selection_after_refresh(qtbot, monkeypatch):
+    inventory = PanelInventory()
+    qtbot.addWidget(inventory)
+    inventory.credentials = PanelCredentials("https://fixture.test/panel", "fixture")
+    inventory.client_paused = True
+    fetch_qr = Mock(return_value="https://subscription.test/example/sub")
+    monkeypatch.setattr(panel_inventory, "fetch_subscription_url", fetch_qr)
+    rows = PanelRows((
+        PanelClient("ISP-1-27.01.08", sub_id="first"),
+        PanelClient("ISP-2-27.01.08", sub_id="second"),
+    ), 2)
+    inventory.display(rows, 5)
+    inventory.show()
+    inventory.activateWindow()
+    table = inventory.table
+    qtbot.waitUntil(inventory.isActiveWindow)
+    assert table.horizontalHeader().sectionResizeMode(0) == QHeaderView.ResizeMode.Interactive
+    table.setColumnWidth(0, 197)
+    table.selectionModel().clearSelection()
+    assert not inventory.subscription.isEnabled()
+    table.setCurrentCell(1, CITY_COLUMN)
+    inventory.display(rows, 10)
+    assert table.columnWidth(0) == 197
+    assert table.item(1, 0).toolTip() == "ISP-2-27.01.08"
+    assert inventory.subscription.isEnabled()
+    table.setFocus()
+    qtbot.keyClick(table, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: inventory.dialog is not None and inventory.job is None)
+    fetch_qr.assert_called_once_with(inventory.credentials, "second")
+    inventory.dialog.reject()
+    table.setCurrentCell(0, CITY_COLUMN)
+    inventory.subscription.click()
+    qtbot.waitUntil(lambda: inventory.dialog is not None and inventory.job is None)
+    assert fetch_qr.call_args.args[1] == "first"
+    inventory.dialog.reject()
+    assert inventory.shutdown()
 
 
 def test_client_sorting_across_pages_and_comment_column(qtbot):

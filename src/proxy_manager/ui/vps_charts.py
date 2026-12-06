@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QWidget
 RING_REMAINING = "#2166d9"
 RING_USED = "#909baa"
 RING_UNKNOWN = "#e2e7ee"
+SERIES_STYLES = (Qt.PenStyle.SolidLine, Qt.PenStyle.DashLine)
 
 
 class UsageRing(QWidget):
@@ -76,12 +77,31 @@ class TrafficChart(QWidget):
         self.colors = tuple(QColor(color) for color in colors)
         self.grid = grid
         self.legend = legend
+        self.setAccessibleName(f"{unit} · {' / '.join(legend)}")
         self.update_series([], None)
 
     def update_series(self, points, gap_seconds, *, bounds=None):
         self.rx = series_segments(points, "rx", gap_seconds)
         self.tx = series_segments(points, "tx", gap_seconds)
         self.bounds = bounds or ((points[0].timestamp, points[-1].timestamp) if points else None)
+        summary = []
+        if self.bounds:
+            start, end = (datetime.fromtimestamp(value).strftime("%m-%d %H:%M") for value in self.bounds)
+            summary.append(f"时间范围 {start} 至 {end}")
+        value_unit = self.unit.rsplit(" · ", 1)[-1]
+        for name, segments in zip(self.legend, (self.rx, self.tx)):
+            if not segments:
+                summary.append(f"{name}暂无有效采样")
+                continue
+            stamp, value = segments[-1][-1]
+            local_time = datetime.fromtimestamp(stamp).strftime("%m-%d %H:%M")
+            summary.append(f"{name}最近有效值 {value:,.3g} {value_unit}（{local_time}）")
+            missing = sum(len(segment) for segment in segments) < len(points)
+            if missing or (gap_seconds is not None and len(segments) > 1):
+                summary.append(f"{name}存在采样缺口")
+        description = "。".join(summary)
+        self.setAccessibleDescription(description)
+        self.setToolTip(description)
         self.update()
 
     def paintEvent(self, event):
@@ -90,10 +110,15 @@ class TrafficChart(QWidget):
             text = self.palette().color(self.foregroundRole())
             p.setPen(text)
             p.drawText(12, 20, self.unit)
-            p.setPen(self.colors[0])
-            p.drawText(self.width() - 125, 20, self.legend[0])
-            p.setPen(self.colors[1])
-            p.drawText(self.width() - 64, 20, self.legend[1])
+            metrics = p.fontMetrics()
+            widths = [metrics.horizontalAdvance(label) + 33 for label in self.legend]
+            x = self.width() - sum(widths) - 10
+            for label, color, style, width in zip(self.legend, self.colors, SERIES_STYLES, widths):
+                p.setPen(QPen(color, 2, style))
+                p.drawLine(x, 15, x + 19, 15)
+                p.setPen(text)
+                p.drawText(x + 24, 20, label)
+                x += width
             if self.bounds is None or (not self.rx and not self.tx):
                 p.setPen(text)
                 p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "暂无有效采样")
@@ -120,8 +145,8 @@ class TrafficChart(QWidget):
                 p.setPen(self.palette().mid().color())
                 p.drawRect(rect)
             p.setClipRect(rect)
-            for color, segments in zip(self.colors, (self.rx, self.tx)):
-                p.setPen(QPen(color, 2))
+            for color, style, segments in zip(self.colors, SERIES_STYLES, (self.rx, self.tx)):
+                p.setPen(QPen(color, 2, style))
                 for segment in segments:
                     path = QPainterPath()
                     for index, (timestamp, value) in enumerate(segment):

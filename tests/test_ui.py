@@ -1,5 +1,6 @@
 from unittest.mock import Mock
 
+from proxy_manager.branding import application_version
 from proxy_manager.security.credentials import CredentialStore, StoredCredential
 from proxy_manager.services.sync import SyncResult, SyncService
 from proxy_manager.storage.models import Proxy
@@ -48,9 +49,19 @@ def test_sidebar_dashboard_keeps_panel_and_vps_sources_separate(qtbot, database,
         "总览", "Proxyseller", "3X-UI", "搬瓦工VPS", "历史记录", "系统设置",
     ]
     assert buttons.checkedId() == 0
+    version_label = window.workspace.version_label
+    assert version_label.text() == f"v{application_version()}"
+    assert version_label.parentWidget().objectName() == "sidebar"
+    assert version_label.geometry().top() >= buttons.button(5).geometry().bottom()
     assert dashboard.metrics["CPU"][0].text() == "—"
     assert dashboard.billing_ring.usage is None
     assert dashboard.socket_count.text() == "—"
+    assert dashboard.configure_panel.isVisible()
+    assert not dashboard.chart.isVisible()
+    dashboard.configure_panel.click()
+    assert window.tabs.currentWidget() is window.settings
+    assert window.settings.currentWidget() is window.panel.settings
+    buttons.button(0).click()
 
     stamp = time() - 15
     service = parse_service_info({"error": 0, "plan_monthly_data": 8 * 2**30,
@@ -308,3 +319,49 @@ def test_country_status_expiry_and_inline_annotations(qtbot, database, monkeypat
     page.search.clear()
     page.status.setCurrentIndex(page.status.findText("系统错误"))
     assert [row.provider_id for row in model.rows] == ["b"]
+
+
+def test_vps_settings_keep_only_selected_auth_fields_and_footer_visible(qtbot):
+    from PySide6.QtWidgets import QScrollArea
+
+    from proxy_manager.ui.vps_views import ConnectionView
+
+    view = ConnectionView()
+    qtbot.addWidget(view)
+    view.resize(760, 460)
+    view.show()
+    assert view.form.getWidgetPosition(view.auth)[0] < view.form.getWidgetPosition(view.fields["password"])[0]
+    assert view.fields["password"].isVisible()
+    assert not view.fields["key_path"].isVisible()
+    assert view.secret_hints["password"].isVisible()
+    view.fields["password"].setText("fixture-password")
+    view.auth.setCurrentIndex(view.auth.findData("private_key"))
+    assert not view.fields["password"].isVisible()
+    assert not view.secret_hints["password"].isVisible()
+    assert view.fields["key_path"].isVisible()
+    assert view.fields["passphrase"].isVisible()
+    assert view.save.parentWidget() is view and view.test.parentWidget() is view
+    scroll = view.findChild(QScrollArea)
+    scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+    assert view.save.isVisible() and view.test.isVisible()
+    view.auth.setCurrentIndex(view.auth.findData("password"))
+    assert view.fields["password"].text() == "fixture-password"
+
+
+def test_chart_accessibility_describes_latest_samples_and_missing_data(qtbot):
+    from proxy_manager.storage.vps_repository import ChartPoint
+    from proxy_manager.ui.vps_charts import TrafficChart
+
+    chart = TrafficChart("近 15 分钟 · Mbps", legend=("下载", "上传"))
+    qtbot.addWidget(chart)
+    assert "暂无有效采样" in chart.accessibleDescription()
+    chart.update_series([ChartPoint(1700000000, 3, 5), ChartPoint(1700000005, None, 6),
+                         ChartPoint(1700000010, 2, 7)], 6)
+    assert chart.accessibleName() == "近 15 分钟 · Mbps · 下载 / 上传"
+    description = chart.accessibleDescription()
+    assert "时间范围" in description
+    assert "下载最近有效值 2 Mbps" in description
+    assert "上传最近有效值 7 Mbps" in description
+    assert "下载存在采样缺口" in description
+    assert "上传存在采样缺口" not in description
+    assert len(chart.rx) == 2 and len(chart.tx) == 1

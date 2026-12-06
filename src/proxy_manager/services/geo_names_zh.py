@@ -1,6 +1,9 @@
-"""Offline display names for DB-IP entries without a Chinese label."""
+"""Offline display names for geographic entries without a Chinese label."""
 import re
 import unicodedata
+
+from proxy_manager.services.geo_us_city_names import US_CITY_NAMES
+from proxy_manager.services.geo_us_city_names_user import USER_US_CITY_NAMES
 
 
 _HAN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af]")
@@ -25,6 +28,7 @@ _NAMES = {
     "north carolina": "北卡罗来纳州",
     "north holland": "北荷兰省",
     "overland park": "欧弗兰帕克",
+    "redmond": "雷德蒙德",
     "sao paulo": "圣保罗",
     "seattle": "西雅图",
     "springfield": "斯普林菲尔德",
@@ -55,8 +59,13 @@ def _key(text):
     return " ".join("".join(c for c in text if not unicodedata.combining(c)).split())
 
 
+def us_city_name(region, city):
+    state, name = _key(region), _key(city)
+    return US_CITY_NAMES.get(state, {}).get(name) or USER_US_CITY_NAMES.get(state, {}).get(name, "")
+
+
 def localized_name(section, missing_translation):
-    """Prefer DB-IP's Chinese; don't pass untranslated names through to the UI."""
+    """Prefer existing Chinese labels and preserve the placeholder when absent."""
     names = section.get("names") if isinstance(section, dict) else None
     if not isinstance(names, dict):
         return ""

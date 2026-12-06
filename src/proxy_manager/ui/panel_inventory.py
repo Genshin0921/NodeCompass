@@ -6,9 +6,9 @@ from time import monotonic, time
 import qrcode
 from qrcode.exceptions import DataOverflowError
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel,
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -125,6 +125,7 @@ class PanelInventory(QWidget):
         self.refresh = QPushButton("刷新客户端")
         self.previous = QPushButton("上一页")
         self.next = QPushButton("下一页")
+        self.subscription = QPushButton("查看订阅二维码")
         self.status = plain("请在系统设置中配置 3X-UI 面板。")
         self.geo_status = plain("等待读取配置代理地区")
         self.table = QTableWidget(0, len(PANEL_HEADERS))
@@ -132,21 +133,24 @@ class PanelInventory(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         header = self.table.horizontalHeader()
         header.setSectionsClickable(True)
         header.setSortIndicator(NAME_COLUMN, Qt.SortOrder.AscendingOrder)
         header.setSortIndicatorShown(True)
         header.sectionClicked.connect(self.sort_by)
-        for index in range(self.table.columnCount()):
-            header.setSectionResizeMode(index, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setStretchLastSection(True)
+        for column, width in enumerate((150, 64, 86, 108, 100, 54, 88, 103)):
+            self.table.setColumnWidth(column, width)
         self.table.verticalHeader().hide()
         actions = QHBoxLayout()
-        for button in (self.refresh, self.previous, self.next):
+        for button in (self.refresh, self.subscription, self.previous, self.next):
             actions.addWidget(button)
         actions.addStretch()
         layout = QVBoxLayout(self)
         layout.addLayout(actions)
-        layout.addWidget(plain("流量直接取自 3X-UI 面板。中转VPS 不参与流量排序；双击客户端名称查看订阅二维码。"))
+        layout.addWidget(plain("流量直接取自 3X-UI 面板。中转VPS 不参与流量排序。"))
         if self.geo is not None:
             layout.addWidget(plain("地区随客户端列表显示。点击「刷新客户端」可重新核对配置代理地址；"
                                    "地区不代表全部流量的实际出口。"))
@@ -166,6 +170,12 @@ class PanelInventory(QWidget):
         self.previous.clicked.connect(lambda: self.change_page(-1))
         self.next.clicked.connect(lambda: self.change_page(1))
         self.table.cellDoubleClicked.connect(self.open_subscription)
+        self.table.selectionModel().selectionChanged.connect(self.update_buttons)
+        self.subscription.clicked.connect(self.open_selected_subscription)
+        for key in ("Return", "Enter"):
+            shortcut = QShortcut(QKeySequence(key), self.table)
+            shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+            shortcut.activated.connect(self.open_selected_subscription)
         self.update_buttons()
 
     def set_credentials(self, credentials):
@@ -190,6 +200,18 @@ class PanelInventory(QWidget):
         self.refresh.setEnabled(self.job is None and self.credentials is not None)
         self.previous.setEnabled(self.page > 1)
         self.next.setEnabled(self.data is not None and self.page * self.data.page_size < self.data.total)
+        self.subscription.setEnabled(
+            self.credentials is not None and self.dialog is None and self.selected_row() is not None
+        )
+
+    def selected_row(self):
+        rows = self.table.selectionModel().selectedRows()
+        return rows[0].row() if rows and rows[0].row() < len(self.visible_rows) else None
+
+    def open_selected_subscription(self):
+        row = self.selected_row()
+        if row is not None:
+            self.open_subscription(row, NAME_COLUMN)
 
     def schedule(self, *, immediate=False):
         if self.closing or not self.tracking_visible() or self.client_paused or self.job or self.credentials is None:
@@ -332,8 +354,8 @@ class PanelInventory(QWidget):
         pages = max(1, (len(rows) + self.data.page_size - 1) // self.data.page_size)
         self.page = max(1, min(self.page, pages))
         start = (self.page - 1) * self.data.page_size
-        selected = self.table.currentRow()
-        selected_name = self.visible_rows[selected].name if 0 <= selected < len(self.visible_rows) else None
+        selected = self.selected_row()
+        selected_name = self.visible_rows[selected].name if selected is not None else None
         self.visible_rows = rows[start:start + self.data.page_size]
         self.table.setRowCount(len(self.visible_rows))
         self.table.clearSelection()
@@ -351,13 +373,15 @@ class PanelInventory(QWidget):
                     font = item.font()
                     font.setBold(True)
                     item.setFont(font)
+                if column == NAME_COLUMN:
+                    item.setToolTip(client.name)
                 if column == DATA_COLUMN:
                     item.setToolTip(usage_detail)
                 if column in (COUNTRY_COLUMN, PROVINCE_COLUMN, CITY_COLUMN) and tooltip:
                     item.setToolTip(tooltip)
                 self.table.setItem(index, column, item)
             if selected_name == client.name:
-                self.table.selectRow(index)
+                self.table.setCurrentCell(index, NAME_COLUMN)
         if not self.online_stale:
             self.status.setText(f"共 {self.data.total} 条 · 第 {self.page} / {pages} 页 · 更新于 {local_stamp(self.stamp)}")
         self.update_buttons()
@@ -388,14 +412,20 @@ class PanelInventory(QWidget):
         layout.addWidget(self.qr_image)
         self.qr_status = plain("正在读取订阅地址…" if client.sub_id else "此客户端没有订阅 ID。")
         layout.addWidget(self.qr_status)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText("关闭")
+        buttons.rejected.connect(self.dialog.reject)
+        layout.addWidget(buttons)
         self.dialog.finished.connect(self.dialog_closed)
         self.dialog.open()
+        self.update_buttons()
         if client.sub_id:
             self.pending_qr = client.sub_id
             self.load_subscription()
 
     def dialog_closed(self, *_):
         self.dialog = self.pending_qr = None
+        self.update_buttons()
 
     def load_subscription(self):
         if self.job is None and self.pending_qr is not None and self.credentials is not None:

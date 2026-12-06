@@ -89,7 +89,7 @@ class MainWindow(QMainWindow):
         self.geo_settings = GeoSettings(self.geo)
         self.general_settings = GeneralSettings(directory, startup)
         self.settings = QTabWidget()
-        self.settings.addTab(self.vps.settings_scroll, "VPS 连接")
+        self.settings.addTab(self.vps.settings, "VPS 连接")
         self.settings.addTab(self.isp_settings, "Proxyseller 连接")
         self.settings.addTab(self.panel.settings, "3X-UI 面板连接")
         self.settings.addTab(self.geo_settings, "IP 归属地")
@@ -106,6 +106,8 @@ class MainWindow(QMainWindow):
         self.vps.billing_changed.connect(self.refresh_billing)
         self.panel.changed.connect(self.refresh_panel)
         self.dashboard.system_details.clicked.connect(lambda: self.tabs.setCurrentWidget(self.panel))
+        self.dashboard.configure_panel.clicked.connect(lambda: self.open_settings(self.panel.settings))
+        self.dashboard.configure_vps.clicked.connect(lambda: self.open_settings(self.vps.settings))
         self.isp_settings.save_requested.connect(self.save_key)
         self.isp_settings.delete_requested.connect(self.delete_key)
         self.setCentralWidget(self.workspace)
@@ -117,6 +119,10 @@ class MainWindow(QMainWindow):
         self.refresh_billing()
         self.refresh_panel()
         self.update_buttons()
+
+    def open_settings(self, page) -> None:
+        self.settings.setCurrentWidget(page)
+        self.tabs.setCurrentWidget(self.settings)
 
     def refresh_billing(self) -> None:
         self.dashboard.show_billing(self.vps)

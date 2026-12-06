@@ -20,8 +20,12 @@ class GeoSettings(QWidget):
         attribution = QLabel(
             f'{APP_ENGLISH_NAME} uses the IP2Location LITE database for '
             '<a href="https://www.ip2location.com">IP geolocation</a>. '
-            '数据库可能不是最新。')
+            '数据库可能不是最新。<br>美国城市补充译名来自 '
+            '<a href="https://www.geonames.org/">GeoNames</a>'
+            '（<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>，经筛选及简体转换）'
+            '和用户提供的译名表。')
         attribution.setOpenExternalLinks(True)
+        attribution.setWordWrap(True)
         explanation = QLabel(
             "Proxyseller 与 3X-UI 只使用本地库。3X-UI 根据已核实的配置代理地址查地区，"
             "不会通过代理发送检测流量。")

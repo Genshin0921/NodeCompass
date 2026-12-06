@@ -24,3 +24,5 @@ python -m venv .venv
 运行 `.\packaging\build.ps1` 可构建 Windows EXE。要制作安装器，安装 Inno Setup（需简体中文语言文件），再运行 `.\packaging\build-installer.ps1 -Compiler` 并提供 `ISCC.exe` 的路径。生成的安装器不包含任何离线 IP 数据库。
 
 NodeCompass uses the IP2Location LITE database for [IP geolocation](https://www.ip2location.com).
+
+美国城市补充译名改编自 [GeoNames](https://www.geonames.org/)，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 许可使用。词表筛选美国地名和现行中文别名，按州和城市名称匹配，转换为简体中文，并采用部分常用译名。其余匹配使用用户提供的美国城市译名表。

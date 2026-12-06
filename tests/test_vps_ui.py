@@ -122,17 +122,28 @@ def test_gui_controls_store_encrypted_secrets_outside_sqlite(qtbot, database, mo
     monkeypatch.setattr(ssh_credentials, "_TARGET_PREFIX", f"ProxyManager/TestSSH/{uuid4()}")
     panel, repo, profile = make_panel(qtbot, database)
     key, password, phrase = "fixture-api-secret", "fixture-ssh-secret", "fixture-key-secret"
-    fields = panel.settings.fields
-    for field, value in (("api_key", key), ("password", password), ("passphrase", phrase)):
+    from proxy_manager.security.ssh_credentials import SecretKind, SshCredentialStore
+    from proxy_manager.security.vps_credentials import KiwiVMCredentialStore
+
+    settings = panel.settings
+    fields = settings.fields
+    store = SshCredentialStore()
+    for field in ("api_key", "password", "passphrase"):
         assert fields[field].echoMode() == fields[field].EchoMode.Password
-        fields[field].setText(value)
     try:
-        panel.settings.save.click()
-        from proxy_manager.security.ssh_credentials import SecretKind, SshCredentialStore
-        from proxy_manager.security.vps_credentials import KiwiVMCredentialStore
+        fields["api_key"].setText(key)
+        fields["password"].setText(password)
+        fields["passphrase"].setText(phrase)
+        settings.save.click()
         assert KiwiVMCredentialStore().load(profile.veid).api_key == key
-        assert SshCredentialStore().load(profile.credential_id, SecretKind.PASSWORD) == password
-        assert SshCredentialStore().load(profile.credential_id, SecretKind.PASSPHRASE) == phrase
+        assert store.load(profile.credential_id, SecretKind.PASSWORD) == password
+        assert store.load(profile.credential_id, SecretKind.PASSPHRASE) is None
+
+        settings.auth.setCurrentIndex(settings.auth.findData("private_key"))
+        fields["passphrase"].setText(phrase)
+        settings.save.click()
+        assert store.load(profile.credential_id, SecretKind.PASSPHRASE) == phrase
+        assert store.load(profile.credential_id, SecretKind.PASSWORD) == password
         assert not any(fields[field].text() for field in ("api_key", "password", "passphrase"))
         serialized = repr(repo.active()) + caplog.text
         assert not any(secret in serialized for secret in (key, password, phrase))

@@ -5,7 +5,7 @@ from time import time
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QLineEdit, QProgressBar, QPushButton, QSpinBox, QVBoxLayout, QWidget)
+                               QLineEdit, QProgressBar, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from proxy_manager.monitoring.ssh_client import Endpoint
 from proxy_manager.provider.kiwivm_client import KiwiVMEndpoint
@@ -300,30 +300,16 @@ class ConnectionView(QWidget):
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
-        form = QFormLayout()
-        layout.addLayout(form)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        settings = QWidget()
+        scroll.setWidget(settings)
+        layout.addWidget(scroll, 1)
+        self.form = form = QFormLayout(settings)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.fields = {}
-        for name, title in (("name", "VPS 名称"), ("location", "地理位置备注"), ("plan", "套餐备注"),
-                            ("veid", "KiwiVM VEID"), ("api_key", "KiwiVM API Key"), ("ssh_host", "SSH IP 地址"),
-                            ("username", "SSH 用户名"), ("password", "SSH 密码"), ("key_path", "私钥文件"),
-                            ("passphrase", "私钥口令"), ("interface", "网卡（留空自动识别）"),
-                            ("x_ui_version", "3X-UI 版本（手动确认）"), ("xray_version", "Xray 版本（手动确认）")):
-            field = self.fields[name] = QLineEdit()
-            field.setMaxLength(1024 if name == "key_path" else 512)
-            if name in {"api_key", "password", "passphrase"}:
-                field.setEchoMode(QLineEdit.EchoMode.Password)
-                field.setPlaceholderText("留空保留已保存凭证")
-            if name == "key_path":
-                row = QHBoxLayout()
-                row.addWidget(field)
-                choose = QPushButton("浏览")
-                choose.clicked.connect(self.choose_key)
-                row.addWidget(choose)
-                form.addRow(title, row)
-            else:
-                form.addRow(title, field)
-        self.port = QSpinBox()
-        self.port.setRange(1, 65535)
+        self.secret_hints = {}
         self.auth = QComboBox()
         self.auth.addItem("密码", "password")
         self.auth.addItem("私钥", "private_key")
@@ -341,24 +327,69 @@ class ConnectionView(QWidget):
         renewal_row = QHBoxLayout()
         renewal_row.addWidget(self.renewal, 1)
         renewal_row.addWidget(self.save_renewal)
-        form.addRow("续费时间", renewal_row)
-        form.addRow("", self.renewal_status)
-        form.addRow("SSH 端口", self.port)
-        form.addRow("SSH 认证方式", self.auth)
-        form.addRow("已保存主机指纹", self.pin)
-        form.addRow("KiwiVM 实时刷新", self.live)
-        form.addRow("自动刷新", self.auto_api)
-        form.addRow("", self.auto_ssh)
+        for name, title in (("name", "VPS 名称"), ("location", "地理位置备注"), ("plan", "套餐备注"),
+                            ("veid", "KiwiVM VEID"), ("api_key", "KiwiVM API Key"), ("ssh_host", "SSH IP 地址"),
+                            ("username", "SSH 用户名"), ("password", "SSH 密码"), ("key_path", "私钥文件"),
+                            ("passphrase", "私钥口令"), ("interface", "网卡（留空自动识别）"),
+                            ("x_ui_version", "3X-UI 版本（手动确认）"), ("xray_version", "Xray 版本（手动确认）")):
+            field = self.fields[name] = QLineEdit()
+            field.setMaxLength(1024 if name == "key_path" else 512)
+            if name in {"api_key", "password", "passphrase"}:
+                field.setEchoMode(QLineEdit.EchoMode.Password)
+                hint = text_label("留空保留已保存凭证", "muted")
+                field.setAccessibleDescription(hint.text())
+                self.secret_hints[name] = hint
+            if name == "key_path":
+                self.key_file_row = QWidget()
+                row = QHBoxLayout(self.key_file_row)
+                row.setContentsMargins(0, 0, 0, 0)
+                row.addWidget(field)
+                choose = QPushButton("浏览")
+                choose.clicked.connect(self.choose_key)
+                row.addWidget(choose)
+                form.addRow(title, self.key_file_row)
+            else:
+                form.addRow(title, field)
+            if name in self.secret_hints:
+                form.addRow("", self.secret_hints[name])
+            if name == "ssh_host":
+                self.port = QSpinBox()
+                self.port.setRange(1, 65535)
+                form.addRow("SSH 端口", self.port)
+            if name == "plan":
+                form.addRow("续费时间", renewal_row)
+                form.addRow("", self.renewal_status)
+            if name == "api_key":
+                form.addRow("实时刷新", self.live)
+                form.addRow("", self.auto_api)
+            if name == "username":
+                form.addRow("SSH 认证方式", self.auth)
+            if name == "interface":
+                form.addRow("已保存主机指纹", self.pin)
+                form.addRow("", self.auto_ssh)
         buttons = QHBoxLayout()
         self.save = QPushButton("保存连接设置")
         self.test = QPushButton("测试 SSH 连接")
         self.forget = QPushButton("移除主机信任")
         self.remove_secret = QPushButton("移除当前凭证")
-        for button in (self.save, self.test, self.forget, self.remove_secret):
-            buttons.addWidget(button)
+        buttons.addWidget(self.save)
+        buttons.addWidget(self.test)
+        buttons.addWidget(self.forget)
+        buttons.addWidget(self.remove_secret)
         layout.addLayout(buttons)
-        layout.addWidget(plain("先保存连接设置，再测试 SSH。服务监控使用固定的 x-ui.service。"))
-        layout.addStretch()
+        layout.addWidget(text_label("先保存连接设置，再测试 SSH。", "muted"))
+        self.connection_status = plain()
+        layout.addWidget(self.connection_status)
+        self.auth.currentIndexChanged.connect(self.update_auth_fields)
+        self.update_auth_fields()
+
+    def update_auth_fields(self):
+        private_key = self.auth.currentData() == "private_key"
+        self.form.setRowVisible(self.fields["password"], not private_key)
+        self.form.setRowVisible(self.secret_hints["password"], not private_key)
+        self.form.setRowVisible(self.key_file_row, private_key)
+        self.form.setRowVisible(self.fields["passphrase"], private_key)
+        self.form.setRowVisible(self.secret_hints["passphrase"], private_key)
 
     def choose_key(self):
         file, _ = QFileDialog.getOpenFileName(self, "选择本地 SSH 私钥")

@@ -1,6 +1,6 @@
 from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QPushButton, QStackedWidget, QVBoxLayout, QWidget
 
-from proxy_manager.branding import APP_NAME
+from proxy_manager.branding import APP_NAME, application_version
 
 from .cards import text_label
 
@@ -44,6 +44,11 @@ class Workspace(QWidget):
             self.navigation.addButton(button, index)
             navigation.addWidget(button)
             self.stack.addWidget(page)
+        version = application_version()
+        self.version_label = text_label(f"v{version}" if version else "版本未知", "appVersion")
+        self.version_label.setAccessibleName(f"节点罗盘版本 {version}" if version else "节点罗盘版本未知")
+        navigation.addWidget(self.version_label)
+
         self.navigation.idClicked.connect(self.stack.setCurrentIndex)
         self.stack.currentChanged.connect(self.select)
         self.select(0)
@@ -69,6 +74,7 @@ QLabel[role="cardTitle"] { color: #244369; font-size: 14px; font-weight: 650; }
 QLabel[role="metric"] { color: #163f7f; font-size: 27px; font-weight: 700; }
 QLabel[role="reading"] { color: #184b94; font-size: 14px; font-weight: 650; }
 QLabel[role="muted"] { color: #516883; }
+QLabel[role="appVersion"] { color: #516883; font-size: 12px; padding: 5px 0 0 12px; }
 QFrame[role="card"] { background: #fff; border: 1px solid #dbe5f3; border-radius: 12px; }
 QPushButton {
     color: #235396; background: #fff; border: 1px solid #c7d8ee;

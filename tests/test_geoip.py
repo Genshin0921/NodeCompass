@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import Qt
 
-from proxy_manager.services.geoip import GeoIP, Location, parse_location, proxy_location_fields
+from proxy_manager.services.geoip import GeoIP, Location, ip2_location_data, parse_location, proxy_location_fields
 from proxy_manager.services.proxy_query import ProxyQuery
 from proxy_manager.ui.pages.geo_settings import GeoSettings
 from proxy_manager.ui.pages.proxies import ProxiesPage
@@ -30,6 +30,27 @@ def test_chinese_place_names_prefer_database_and_never_fall_back_to_english():
     assert loc.region == "圣保罗 · 聖保羅"
     loc = parse_location({"city": {"names": {"en": "Unknown City"}}}, "8.8.8.8", "test")
     assert loc.city == "城市暂无中文名"
+
+
+def test_redmond_city_from_local_ip2location_record():
+    data = ip2_location_data("US", "United States", "Washington", "Redmond")
+    loc = parse_location(data, "8.8.8.8", "test")
+    assert (loc.country, loc.province, loc.city) == ("美国", "华盛顿州", "雷德蒙德")
+
+
+@pytest.mark.parametrize(("country", "state", "city", "expected"), (
+    ("US", " Illinois ", "CHICAGO", "芝加哥"),
+    ("US", "Missouri", "Saint Louis", "圣路易斯"),
+    ("US", "Alabama", "Ardmore", "阿尔德莫尔"),
+    ("US", "Virginia", "Arlington", "阿灵顿"),
+    ("US", "Massachusetts", "Boston", "波士顿"),
+    ("CA", "Illinois", "Chicago", "城市暂无中文名"),
+    ("US", "Unknown State", "Chicago", "城市暂无中文名"),
+    ("US", "Illinois", "Unknown City", "城市暂无中文名"),
+))
+def test_us_city_supplement_respects_country_and_state(country, state, city, expected):
+    data = ip2_location_data(country, "Country", state, city)
+    assert parse_location(data, "8.8.8.8", "test").city == expected
 
 
 def test_isp_display_filter_and_edit_role(qtbot):

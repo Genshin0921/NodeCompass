@@ -15,7 +15,7 @@ from threading import RLock
 from IP2Location import IP2Location
 
 from proxy_manager.display_labels import country_label
-from proxy_manager.services.geo_names_zh import has_han, localized_name
+from proxy_manager.services.geo_names_zh import has_han, localized_name, us_city_name
 
 SOURCE = "IP2Location LITE DB3"
 IP2_OFFLINE = SOURCE
@@ -185,8 +185,13 @@ def ip2_location_data(code, country, region, city):
         province["names"]["zh-CN"] = "纽约州"
     if code == "US" and isinstance(city, str) and city.strip().casefold() == "new york":
         city = "New York City"
+    city_data = named(city)
+    if code == "US" and city_data and isinstance(region, str) and not localized_name(city_data, ""):
+        translated = us_city_name(region, city)
+        if translated:
+            city_data["names"]["zh-CN"] = translated
     return {"country": {**named(country), "iso_code": code},
-            "subdivisions": [province], "city": named(city)}
+            "subdivisions": [province], "city": city_data}
 
 
 class IP2BINReader(IP2Location):
