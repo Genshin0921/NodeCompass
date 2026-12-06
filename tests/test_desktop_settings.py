@@ -1,4 +1,6 @@
 from contextlib import nullcontext
+from ctypes import addressof
+from ctypes.wintypes import MSG
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -7,7 +9,7 @@ from proxy_manager.paths import data_directory
 from proxy_manager.security.credentials import CredentialStore
 from proxy_manager.services.sync import SyncService
 from proxy_manager.storage.repositories import Repository
-from proxy_manager.ui.main_window import MainWindow
+from proxy_manager.ui.main_window import MainWindow, UPGRADE_EXIT_ACK, UPGRADE_EXIT_MESSAGE
 from proxy_manager.ui.pages.general_settings import GeneralSettings
 
 
@@ -96,4 +98,33 @@ def test_close_to_tray_restores_and_explicit_exit_has_priority(qtbot, database, 
     with qtbot.waitSignal(window.exit_ready):
         window.request_exit()
     hide_tray.assert_called_once()
+    assert window.panel.closing and window.vps.closing
+
+
+def test_installer_exit_waits_for_work_and_bypasses_tray(qtbot, database, monkeypatch):
+    credentials = Mock(spec=CredentialStore)
+    credentials.load.return_value = None
+    window = MainWindow(Repository(database), credentials, Mock(spec=SyncService))
+    qtbot.addWidget(window)
+    window.general_settings.close_choice.setCurrentIndex(0)
+    show_tray = Mock(return_value=True)
+    monkeypatch.setattr(window, "show_tray", show_tray)
+    worker = Mock()
+    worker.is_alive.return_value = True
+    worker.failed = False
+    window.worker = worker
+    window.on_done = Mock()
+    window.show()
+
+    message = MSG()
+    message.message = UPGRADE_EXIT_MESSAGE
+    assert window.nativeEvent(b"windows_generic_MSG", addressof(message)) == (True, UPGRADE_EXIT_ACK)
+    window.job_finished()
+    assert window.worker is worker
+    assert not window.exit_requested
+
+    worker.is_alive.return_value = False
+    with qtbot.waitSignal(window.exit_ready):
+        window.job_finished()
+    show_tray.assert_not_called()
     assert window.panel.closing and window.vps.closing

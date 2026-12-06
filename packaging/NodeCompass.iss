@@ -5,8 +5,8 @@
 [Setup]
 AppId={{6DDD4790-6A92-4BA2-B13D-5CFF231343FA}
 AppName=节点罗盘
-AppVersion=0.3.3
-VersionInfoVersion=0.3.3.0
+AppVersion=0.3.4
+VersionInfoVersion=0.3.4.0
 VersionInfoDescription=节点罗盘安装程序
 DefaultDirName={localappdata}\Programs\NodeCompass
 DefaultGroupName=节点罗盘
@@ -19,7 +19,7 @@ MinVersion=10.0
 UninstallDisplayName=节点罗盘
 UninstallDisplayIcon={app}\NodeCompass.exe
 SetupIconFile=..\src\proxy_manager\assets\app.ico
-OutputBaseFilename=NodeCompass-0.3.3-Setup-win-x64
+OutputBaseFilename=NodeCompass-0.3.4-Setup-win-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -50,6 +50,83 @@ Filename: "{app}\NodeCompass.exe"; Description: "启动节点罗盘"; WorkingDir
 const
   StartupKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   StartupValue = 'ProxyManager';
+  ProcessQueryAndWait = $101000;
+  WmClose = $0010;
+  SendAbortIfHung = $0002;
+  UpgradeExitMessageName = 'NodeCompass.ExitForUpgrade.v1';
+
+function FindWindowEx(Parent, Previous: HWND; ClassName: DWORD_PTR; Title: String): HWND;
+  external 'FindWindowExW@user32.dll stdcall';
+function GetWindowThreadProcessId(Window: HWND; var ProcessId: Cardinal): Cardinal;
+  external 'GetWindowThreadProcessId@user32.dll stdcall';
+function OpenProcess(Access: Cardinal; InheritHandle: Boolean; ProcessId: Cardinal): Cardinal;
+  external 'OpenProcess@kernel32.dll stdcall';
+function QueryFullProcessImageName(Process: Cardinal; Flags: Cardinal; Buffer: String;
+  var Size: Cardinal): Boolean;
+  external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
+function RegisterWindowMessage(Name: String): Cardinal;
+  external 'RegisterWindowMessageW@user32.dll stdcall';
+function SendWindowMessage(Window: HWND; Message: Cardinal; WParam, LParam: DWORD_PTR;
+  Flags, Timeout: Cardinal; var Reply: DWORD_PTR): DWORD_PTR;
+  external 'SendMessageTimeoutW@user32.dll stdcall';
+function PostWindowMessage(Window: HWND; Message: Cardinal; WParam, LParam: DWORD_PTR): Boolean;
+  external 'PostMessageW@user32.dll stdcall';
+function WaitForSingleObject(Handle: Cardinal; Milliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: Cardinal): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function CloseInstalledNodeCompass(): Boolean;
+var
+  Window: HWND;
+  ProcessId, CurrentPid, Size, ExitMessage: Cardinal;
+  Reply: DWORD_PTR;
+  Process: Cardinal;
+  ImagePath, Target: String;
+begin
+  Result := True;
+  Target := ExpandConstant('{app}\NodeCompass.exe');
+  ExitMessage := RegisterWindowMessage(UpgradeExitMessageName);
+  Window := FindWindowEx(0, 0, 0, '节点罗盘');
+  while Window <> 0 do
+  begin
+    if GetWindowThreadProcessId(Window, ProcessId) <> 0 then
+    begin
+      Process := OpenProcess(ProcessQueryAndWait, False, ProcessId);
+      if Process <> 0 then
+      try
+        Size := 32768;
+        SetLength(ImagePath, Size);
+        if QueryFullProcessImageName(Process, 0, ImagePath, Size) then
+        begin
+          SetLength(ImagePath, Size);
+          if (CompareText(ImagePath, Target) = 0) and
+             (GetWindowThreadProcessId(Window, CurrentPid) <> 0) and (CurrentPid = ProcessId) then
+          begin
+            Log('Requesting clean shutdown of the installed NodeCompass.');
+            Reply := 0;
+            if (ExitMessage = 0) or
+               (SendWindowMessage(Window, ExitMessage, 0, 0, SendAbortIfHung, 500, Reply) = 0) or
+               (Reply <> 1) then
+              PostWindowMessage(Window, WmClose, 0, 0);
+            Result := WaitForSingleObject(Process, 30000) = 0;
+            if not Result then
+              Log('NodeCompass did not exit before the installation timeout.');
+            { Restart from the first window because the previous HWND may have been destroyed. }
+            if Result then
+              Window := FindWindowEx(0, 0, 0, '节点罗盘');
+            if not Result then
+              Exit;
+            Continue;
+          end;
+        end;
+      finally
+        CloseHandle(Process);
+      end;
+    end;
+    Window := FindWindowEx(0, Window, 0, '节点罗盘');
+  end;
+end;
 
 function QuotePath(const Path: String): String;
 begin
@@ -81,7 +158,12 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if WizardIsTaskSelected('autostart') and (Length(StartupCommand()) > 260) then
+  begin
     Result := '安装路径太长，无法设置开机自启动。请选择较短的安装路径，或取消勾选开机自启动。';
+    Exit;
+  end;
+  if not CloseInstalledNodeCompass() then
+    Result := '节点罗盘尚未退出。请等待当前操作完成，或从系统托盘选择「退出软件」，然后重试安装。';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

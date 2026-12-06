@@ -1,6 +1,9 @@
 from collections.abc import Callable
+from ctypes.wintypes import MSG
 from pathlib import Path
 from threading import Event
+
+from win32gui import RegisterWindowMessage
 
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtGui import QIcon
@@ -25,6 +28,10 @@ from proxy_manager.ui.panel_monitor import PanelMonitor
 from proxy_manager.ui.vps_panel import VpsPanel
 from proxy_manager.ui.workers import Worker
 from proxy_manager.ui.workspace import Workspace
+
+
+UPGRADE_EXIT_MESSAGE = RegisterWindowMessage("NodeCompass.ExitForUpgrade.v1")
+UPGRADE_EXIT_ACK = 1
 
 
 SYNC_ERRORS = {
@@ -75,6 +82,7 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(QIcon(str(Path(__file__).resolve().parents[1] / "assets" / "app.png")))
         self.tray = None
         self.exit_requested = False
+        self.upgrade_exit_requested = False
         self.resize(1280, 820)
         self.setMinimumSize(1000, 630)
         directory = Path(repository.database.engine.url.database).parent
@@ -292,6 +300,9 @@ class MainWindow(QMainWindow):
                 return
         except Exception:
             pass
+        finally:
+            if self.upgrade_exit_requested:
+                QTimer.singleShot(0, self, self.request_exit)
         try:
             self.refresh_history()
         except Exception:
@@ -320,6 +331,16 @@ class MainWindow(QMainWindow):
     def tray_activated(self, reason):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
             self.restore_window()
+
+    def nativeEvent(self, event_type, message):
+        if (event_type == b"windows_generic_MSG"
+                and UPGRADE_EXIT_MESSAGE
+                and MSG.from_address(int(message)).message == UPGRADE_EXIT_MESSAGE):
+            self.upgrade_exit_requested = True
+            if self.worker is None:
+                QTimer.singleShot(0, self, self.request_exit)
+            return True, UPGRADE_EXIT_ACK
+        return super().nativeEvent(event_type, message)
 
     def request_exit(self):
         self.exit_requested = True
