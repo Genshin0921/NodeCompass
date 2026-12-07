@@ -14,10 +14,12 @@ from proxy_manager.provider.errors import ProviderError
 from proxy_manager.security.credentials import CredentialError, CredentialStore
 from proxy_manager.services.export import ExportService
 from proxy_manager.services.geoip import GeoIP
+from proxy_manager.services.isp_checkout import ISPCheckout
 from proxy_manager.services.proxy_query import ProxyQuery
 from proxy_manager.services.sync import SyncResult, SyncService
 from proxy_manager.storage.repositories import Repository
 from proxy_manager.ui.dashboard import Dashboard
+from proxy_manager.ui.isp_purchase_dialog import ISPPurchaseDialog
 from proxy_manager.ui.pages.history import HistoryPage
 from proxy_manager.ui.pages.geo_settings import GeoSettings
 from proxy_manager.ui.pages.general_settings import GeneralSettings
@@ -86,6 +88,7 @@ class MainWindow(QMainWindow):
         self.resize(1280, 820)
         self.setMinimumSize(1000, 630)
         directory = Path(repository.database.engine.url.database).parent
+        self.data_path = directory
         self.geo = GeoIP(directory)
         self.proxies = ProxiesPage(ProxyQuery(repository), geo=self.geo)
         self.overview = OverviewPage()
@@ -93,7 +96,9 @@ class MainWindow(QMainWindow):
         self.history = HistoryPage()
         self.isp_settings = SettingsPage(directory)
         self.vps = VpsPanel(repository.database, retention_enabled=retention_enabled)
-        self.panel = PanelMonitor(geo=self.geo, ssh_context=self.geo_ssh_context)
+        self.panel = PanelMonitor(
+            geo=self.geo, ssh_context=self.geo_ssh_context, provisioning=(directory, self.panel_proxy_choices),
+        )
         self.geo_settings = GeoSettings(self.geo)
         self.general_settings = GeneralSettings(directory, startup)
         self.settings = QTabWidget()
@@ -120,6 +125,7 @@ class MainWindow(QMainWindow):
         self.isp_settings.delete_requested.connect(self.delete_key)
         self.setCentralWidget(self.workspace)
         self.proxies.sync_requested.connect(self.start_sync)
+        self.proxies.purchase_requested.connect(self.open_isp_purchase)
         self.proxies.cancel_requested.connect(self.cancel_sync)
         self.proxies.export_requested.connect(self.start_export)
         self.proxies.annotation_status.connect(self.annotation_finished)
@@ -138,6 +144,10 @@ class MainWindow(QMainWindow):
     def refresh_geo(self) -> None:
         self.proxies.refresh_geo()
         self.panel.inventory.repaint_geo()
+
+    def panel_proxy_choices(self):
+        profile_id = self.profile_id
+        return self.repository.list_proxies(profile_id) if profile_id else ()
 
     def geo_ssh_context(self):
         profile = self.vps.repo.active()
@@ -220,6 +230,24 @@ class MainWindow(QMainWindow):
         has_key = self.credential is not None
         self.proxies.set_busy(busy, has_key, self.cancel is not None)
         self.isp_settings.update_state(has_key, busy, self.key_read_failed)
+
+    def open_isp_purchase(self) -> None:
+        if self.worker is not None or self.credential is None:
+            return
+        checkout = ISPCheckout(self.data_path, self.credential)
+        dialog = ISPPurchaseDialog(self, checkout, self.start_job, self.audit_isp_purchase)
+        dialog.load()
+        result = dialog.exec()
+        dialog.deleteLater()
+        if result == ISPPurchaseDialog.DialogCode.Accepted:
+            self.start_sync()
+
+    def audit_isp_purchase(self, outcome) -> None:
+        try:
+            self.repository.log_operation("isp_purchase", outcome)
+            self.refresh_history()
+        except Exception:
+            self.statusBar().showMessage("无法更新本地购买操作日志。")
 
     def start_sync(self) -> None:
         credential = self.credential

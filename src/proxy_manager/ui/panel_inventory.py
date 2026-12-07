@@ -14,9 +14,11 @@ from PySide6.QtWidgets import (
 
 from proxy_manager.display_labels import natural_key
 from proxy_manager.provider.panel_client import PanelError, fetch_all_clients, fetch_subscription_url
+from proxy_manager.provider.panel_provision import ProvisionError, ProvisionedClient, fetch_inbounds, provision_client
 from proxy_manager.services.geoip import SOURCE
 from proxy_manager.services.panel_geo import Result, inspect_panel, record_ids
 from proxy_manager.services.panel_proxy_links import LIVE_ROUTE_NOTE, is_relay_client, unique_proxy_links
+from .panel_add_client import AddPanelClientDialog
 from .vps_views import local_stamp, plain
 from .workers import Worker
 from .cards import BYTES_PER_DISPLAY_GB
@@ -45,6 +47,56 @@ ERRORS = {
     "subscription": "面板未启用订阅，或未提供有效订阅地址。",
     "pagination": "面板列表在分页读取期间发生变化，请重新刷新。",
 }
+
+
+PROVISION_ERRORS = {
+    "client_input": "请核对客户端名称、流控和流量重置日。名称仅支持字母、数字和 ._@+- 。",
+    "proxy_input": "请核对代理地址、所选协议的端口和认证信息。用户名和密码需同时填写或同时留空。",
+    "proxy_credentials": "无法解密已保存的代理密码，可重新同步或手动输入。",
+    "conflict": "客户端名称、出站标签或路由已存在，未提交。",
+    "panel_version": "联动创建目前仅适配 3X-UI v3.7.0，未提交。",
+    "inbound_changed": "入站或其流控能力已变化，请重新打开窗口并选择入站。",
+    "template": "无法安全识别现有 Xray 配置，未提交。",
+    "backup": "无法保存加密配置备份，未提交。",
+    "config_changed": "面板配置在准备时已变化，未提交。",
+    "route_rolled_back": "未能保存或验证新路由，配置已恢复或核实未变化。",
+    "client_rolled_back": "面板拒绝创建客户端，新增出站和路由已撤回。",
+    "review_required": "写入结果未完全确认。请先到面板核对客户端、出站和路由，再决定是否重试。",
+}
+
+
+PROVISION_STAGES = {
+    "status": "检查面板版本", "inbound": "复核入站", "roster": "读取客户端名单", "template": "核对 Xray 配置",
+    "backup": "备份 Xray 配置", "save": "保存出站与路由", "route": "验证运行中的路由",
+    "create": "提交新增客户端", "receipt": "读取客户端创建结果",
+}
+PROVISION_DETAILS = {
+    "timeout": "面板响应超时。", "network": "无法建立 HTTPS 连接。", "auth": "面板拒绝了请求，请核对令牌权限。",
+    "response": "面板返回了无法识别的响应。",
+    "response_json": "配置接口返回的内容不是有效 JSON，可能来自反向代理。",
+    "response_encoding": "配置接口返回的压缩数据不完整或格式不受支持。",
+    "template_rejected": "面板拒绝读取 Xray 配置，请核对面板令牌的配置权限。",
+    "template_envelope": "面板响应缺少 Xray 配置对象。",
+    "template_json": "面板返回的 Xray 模板缺失或不是有效的 JSON 对象。",
+    "template_test_url": "面板返回的出站测试地址格式不受支持。",
+    "panel_response": "面板拒绝了这次读取或路由查询。",
+    "routing": "Xray 没有选择预期的出站，请检查路由优先级。", "config_save": "面板拒绝了配置保存。",
+    "config_changed": "配置读回结果与预期不同。", "client_unverified": "客户端资料或路由关联尚未完整读回。",
+    "client_rejected": "面板拒绝了新增请求。", "conflict": "已存在同名客户端。",
+    "http": "面板返回了 HTTP 错误。", "path": "未找到对应的面板接口。",
+    "rate": "面板限制了请求频率。", "redirect": "面板返回重定向，请核对面板地址。",
+}
+
+
+def provision_message(result):
+    if not isinstance(result, ProvisionError):
+        return PROVISION_ERRORS.get(result, ERRORS.get(result, "创建结果未确认。请在面板核对后再重试。"))
+    reason = str(result)
+    detail = PROVISION_DETAILS.get(result.detail, "")
+    summary = PROVISION_ERRORS.get(reason)
+    if summary is None:
+        summary = PROVISION_DETAILS.get(reason, "面板响应无法确认。") + "尚未提交创建。"
+    return f"{PROVISION_STAGES[result.stage]}阶段。{detail}{summary}"
 
 
 def _bytes(value):
@@ -94,9 +146,11 @@ def subscription_qr(url):
 class PanelInventory(QWidget):
     proxy_links_changed = Signal(object)
 
-    def __init__(self, *, geo=None, ssh_context=None):
+    def __init__(self, *, geo=None, ssh_context=None, provisioning=None):
         super().__init__()
         self.geo = geo
+        self.provisioning = provisioning
+        self.create_dialog = None
         self.ssh_context = ssh_context
         self.geo_wait_for_clients = False
         self.geo_worker = None
@@ -123,6 +177,9 @@ class PanelInventory(QWidget):
         self.closing = False
         self.client_paused = False
         self.refresh = QPushButton("刷新客户端")
+        self.add_client = QPushButton("添加客户端")
+        self.create_status = plain()
+        self.create_status.setWordWrap(True)
         self.previous = QPushButton("上一页")
         self.next = QPushButton("下一页")
         self.subscription = QPushButton("查看订阅二维码")
@@ -145,7 +202,7 @@ class PanelInventory(QWidget):
             self.table.setColumnWidth(column, width)
         self.table.verticalHeader().hide()
         actions = QHBoxLayout()
-        for button in (self.refresh, self.subscription, self.previous, self.next):
+        for button in (self.refresh, self.add_client, self.subscription, self.previous, self.next):
             actions.addWidget(button)
         actions.addStretch()
         layout = QVBoxLayout(self)
@@ -157,6 +214,7 @@ class PanelInventory(QWidget):
             layout.addWidget(self.geo_status)
         layout.addWidget(self.table, 1)
         layout.addWidget(self.status)
+        layout.addWidget(self.create_status)
         self.timer = QTimer(self)
         self.timer.setInterval(100)
         self.timer.timeout.connect(self.finish)
@@ -167,6 +225,7 @@ class PanelInventory(QWidget):
         self.geo_timer = QTimer(self, interval=500)
         self.geo_timer.timeout.connect(self.geo_tick)
         self.refresh.clicked.connect(self.refresh_clients)
+        self.add_client.clicked.connect(self.prepare_create)
         self.previous.clicked.connect(lambda: self.change_page(-1))
         self.next.clicked.connect(lambda: self.change_page(1))
         self.table.cellDoubleClicked.connect(self.open_subscription)
@@ -181,6 +240,9 @@ class PanelInventory(QWidget):
     def set_credentials(self, credentials):
         if self.credentials == credentials:
             return
+        if self.create_dialog is not None:
+            self.create_dialog.reject()
+        self.create_status.clear()
         self.credentials = credentials
         self.invalidate_geo()
         self.geo_wait_for_clients = False
@@ -192,12 +254,18 @@ class PanelInventory(QWidget):
         self.client_paused = False
         if self.dialog:
             self.dialog.close()
+        if self.create_dialog:
+            self.create_dialog.reject()
         self.status.setText("等待读取客户端…" if credentials else "请在系统设置中配置 3X-UI 面板。")
         self.update_buttons()
         self.schedule(immediate=True)
 
     def update_buttons(self):
         self.refresh.setEnabled(self.job is None and self.credentials is not None)
+        self.add_client.setEnabled(
+            self.provisioning is not None and self.job is None and self.credentials is not None
+            and self.create_dialog is None and not self.closing
+        )
         self.previous.setEnabled(self.page > 1)
         self.next.setEnabled(self.data is not None and self.page * self.data.page_size < self.data.total)
         self.subscription.setEnabled(
@@ -214,10 +282,68 @@ class PanelInventory(QWidget):
             self.open_subscription(row, NAME_COLUMN)
 
     def schedule(self, *, immediate=False):
-        if self.closing or not self.tracking_visible() or self.client_paused or self.job or self.credentials is None:
+        if (self.closing or not self.tracking_visible() or self.client_paused or self.job
+                or self.create_dialog is not None or self.credentials is None):
             self.client_timer.stop()
         elif not self.client_timer.isActive():
             self.client_timer.start(0 if immediate and self.data is None else CLIENT_INTERVAL_MS)
+
+    @property
+    def creating_client(self):
+        return self.job is not None and self.job[1] == "create"
+
+    def prepare_create(self):
+        if not self.add_client.isEnabled():
+            return
+        credentials = self.credentials
+        _, list_proxies = self.provisioning
+        self.create_status.setText("正在读取可用入站…")
+        self.start_job("prepare_create", lambda: (fetch_inbounds(credentials), list_proxies()))
+
+    def show_create_dialog(self, worker):
+        if worker.failed or isinstance(worker.result, str):
+            self.create_status.setText(ERRORS.get(worker.result, "无法读取可用入站或本地代理。"))
+            return
+        inbounds, proxies = worker.result
+        if not inbounds:
+            self.create_status.setText("没有已启用且受支持的本机入站。")
+            return
+        self.create_status.clear()
+        dialog = self.create_dialog = AddPanelClientDialog(self, inbounds, proxies)
+        credentials = self.credentials
+        dialog.submit.clicked.connect(lambda: self.submit_create(dialog, credentials))
+        dialog.finished.connect(self.create_dialog_closed)
+        dialog.open()
+
+    def create_dialog_closed(self, *_):
+        dialog, self.create_dialog = self.create_dialog, None
+        if dialog is not None:
+            dialog.clear_secrets()
+            dialog.deleteLater()
+        self.update_buttons()
+        self.schedule()
+
+    def submit_create(self, dialog, credentials):
+        if self.job or self.closing or credentials != self.credentials:
+            return
+        try:
+            draft = dialog.draft()
+            draft.objects()
+        except PanelError as error:
+            dialog.error.setText(PROVISION_ERRORS.get(str(error), "请核对输入。"))
+            return
+        directory, _ = self.provisioning
+        self.create_status.setText("正在写入面板并复核出站和路由…")
+        self.start_job("create", lambda: provision_client(credentials, draft, directory))
+        dialog.accept()
+
+    def finish_create(self, worker):
+        if worker.failed or not isinstance(worker.result, ProvisionedClient):
+            self.create_status.setText(provision_message(worker.result))
+            return
+        self.create_status.setText("已添加客户端、出站和路由。选中客户端可查看订阅二维码。")
+        if not self.closing:
+            self.refresh_clients()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -285,6 +411,8 @@ class PanelInventory(QWidget):
         def run():
             try:
                 return action()
+            except ProvisionError as error:
+                return error
             except PanelError as error:
                 return str(error)
 
@@ -442,6 +570,10 @@ class PanelInventory(QWidget):
         if self.credentials == credentials:
             if kind == "clients":
                 self.finish_clients(worker)
+            elif kind == "prepare_create":
+                self.show_create_dialog(worker)
+            elif kind == "create":
+                self.finish_create(worker)
             elif self.dialog is kind:
                 self.finish_subscription(worker)
         self.update_buttons()

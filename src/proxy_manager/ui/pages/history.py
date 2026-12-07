@@ -12,6 +12,7 @@ ACTION_LABELS = {
     "sync": "同步 Proxyseller", "export": "导出 Proxyseller 代理",
     "key_save": "保存 API Key", "key_delete": "移除 API Key",
     "annotation_edit": "编辑地区或标签",
+    "isp_purchase": "购买 Proxyseller ISP 代理",
 }
 
 
@@ -61,6 +62,6 @@ class HistoryPage(QWidget):
         _fill(self.operation_table, [
             (
                 _time(row.happened_at), ACTION_LABELS.get(row.action, "本地操作"),
-                OUTCOME_LABELS.get(row.outcome, "—"),
+                OUTCOME_LABELS.get(row.outcome, "待核对" if row.outcome == "unknown" else "—"),
             ) for row in operations
         ])

@@ -33,7 +33,7 @@ PAUSE_ERRORS = {"auth", "path", "redirect", "response"}
 class PanelMonitor(QWidget):
     changed = Signal()
 
-    def __init__(self, store=None, *, geo=None, ssh_context=None):
+    def __init__(self, store=None, *, geo=None, ssh_context=None, provisioning=None):
         super().__init__()
         self.store = store if store is not None else PanelCredentialStore()
         self.credentials = None
@@ -64,7 +64,7 @@ class PanelMonitor(QWidget):
         settings_layout.addWidget(self.settings_status)
         settings_layout.addStretch()
 
-        self.inventory = PanelInventory(geo=geo, ssh_context=ssh_context)
+        self.inventory = PanelInventory(geo=geo, ssh_context=ssh_context, provisioning=provisioning)
         QVBoxLayout(self).addWidget(self.inventory)
 
         message = "请在系统设置中配置 3X-UI 面板。"
@@ -87,6 +87,9 @@ class PanelMonitor(QWidget):
         self.publish(message)
 
     def save(self):
+        if self.inventory.creating_client:
+            self.settings_status.setText("正在创建客户端，请等待写入完成后再更改面板连接。")
+            return
         if self.worker is not None:
             return
         address = self.address.text().strip().rstrip("/")
@@ -108,6 +111,9 @@ class PanelMonitor(QWidget):
         self.start()
 
     def remove(self):
+        if self.inventory.creating_client:
+            self.settings_status.setText("正在创建客户端，请等待写入完成后再更改面板连接。")
+            return
         if self.worker is not None:
             return
         try:

@@ -13,6 +13,7 @@ from proxy_manager.ui.proxy_table_model import EDITABLE_COLUMNS, EXPIRY_COLUMN, 
 
 class ProxiesPage(QWidget):
     sync_requested = Signal()
+    purchase_requested = Signal()
     cancel_requested = Signal()
     export_requested = Signal()
     annotation_status = Signal(str)
@@ -30,6 +31,7 @@ class ProxiesPage(QWidget):
         self.country = QComboBox()
         self.status = QComboBox()
         self.sync_button = QPushButton("同步 Proxyseller")
+        self.purchase_button = QPushButton("购买 ISP 代理")
         self.cancel_button = QPushButton("取消同步")
         self.detail_button = QPushButton("查看详情")
         self.busy = False
@@ -61,7 +63,7 @@ class ProxiesPage(QWidget):
             filters.addWidget(widget)
         self.actions = QHBoxLayout()
         for button in (
-            self.sync_button, self.cancel_button, self.detail_button,
+            self.sync_button, self.purchase_button, self.cancel_button, self.detail_button,
             self.export_button,
         ):
             self.actions.addWidget(button)
@@ -76,6 +78,7 @@ class ProxiesPage(QWidget):
         self.country.currentIndexChanged.connect(self.apply_filters)
         self.status.currentIndexChanged.connect(self.apply_filters)
         self.sync_button.clicked.connect(self.sync_requested)
+        self.purchase_button.clicked.connect(self.purchase_requested)
         self.cancel_button.clicked.connect(self.cancel_requested)
         self.detail_button.clicked.connect(self.open_details)
         self.export_button.clicked.connect(self.export_requested)
@@ -173,6 +176,7 @@ class ProxiesPage(QWidget):
 
     def set_busy(self, busy: bool, has_key: bool, cancellable: bool) -> None:
         self.busy = busy
+        self.purchase_button.setEnabled(has_key and not busy)
         self.model.editable = not busy
         self.sync_button.setEnabled(has_key and not busy)
         self.cancel_button.setEnabled(cancellable)

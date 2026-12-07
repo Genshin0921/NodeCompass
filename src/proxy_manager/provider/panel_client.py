@@ -4,6 +4,7 @@ import json
 import re
 from time import monotonic
 from urllib.parse import quote, urlsplit
+import zlib
 
 import httpx
 
@@ -205,15 +206,15 @@ def fetch_subscription_url(credentials, sub_id, *, transport=None):
     return base.rstrip("/") + "/" + quote(sub_id, safe="")
 
 
-def _get_json(credentials, path, *, method="GET", params=None, data=None, max_bytes=128 * 1024,
-              transport=None, session=None):
+def _get_json(credentials, path, *, method="GET", params=None, data=None, json_body=None, max_bytes=128 * 1024,
+              transport=None, session=None, allow_gzip=False):
     suppress_http_diagnostics()
     deadline = monotonic() + 8
     try:
         with (nullcontext(session) if session is not None else
               httpx.Client(timeout=3, verify=True, follow_redirects=False, trust_env=False, transport=transport)) as client:
             with client.stream(
-                method, credentials.base_url.rstrip("/") + "/panel/api/" + path, params=params, data=data,
+                method, credentials.base_url.rstrip("/") + "/panel/api/" + path, params=params, data=data, json=json_body,
                 headers={"Authorization": "Bearer " + credentials.token, "X-Requested-With": "XMLHttpRequest",
                          "Accept": "application/json", "Accept-Encoding": "identity"},
             ) as response:
@@ -227,22 +228,41 @@ def _get_json(credentials, path, *, method="GET", params=None, data=None, max_by
                     raise PanelError("rate")
                 if response.status_code != 200:
                     raise PanelError("http")
-                if response.headers.get("content-encoding", "identity").lower() != "identity":
-                    raise PanelError("response")
+                encoding = response.headers.get("content-encoding", "identity").lower()
+                if encoding == "gzip" and allow_gzip:
+                    inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                elif encoding == "identity":
+                    inflater = None
+                else:
+                    raise PanelError("response_encoding" if allow_gzip else "response")
                 body = bytearray()
-                for chunk in response.iter_bytes():
+                wire_bytes = 0
+                chunks = (response.content,) if inflater is None and response.is_stream_consumed else response.iter_raw()
+                for chunk in chunks:
                     if monotonic() > deadline:
                         raise PanelError("timeout")
+                    wire_bytes += len(chunk)
+                    if wire_bytes > max_bytes:
+                        raise PanelError("response")
+                    if inflater is not None:
+                        chunk = inflater.decompress(chunk, max_bytes - len(body) + 1)
                     body.extend(chunk)
                     if len(body) > max_bytes:
                         raise PanelError("response")
-                return json.loads(body)
+                if inflater is not None and (not inflater.eof or inflater.unused_data):
+                    raise PanelError("response_encoding")
+                try:
+                    return json.loads(body)
+                except (ValueError, RecursionError):
+                    raise PanelError("response_json" if allow_gzip else "response") from None
     except PanelError:
         raise
     except httpx.TimeoutException:
         reason = "timeout"
     except httpx.HTTPError:
         reason = "network"
+    except zlib.error:
+        reason = "response_encoding"
     except (ValueError, UnicodeError, RecursionError):
         reason = "response"
     raise PanelError(reason)
