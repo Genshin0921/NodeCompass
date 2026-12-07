@@ -45,14 +45,14 @@ def test_sidebar_dashboard_keeps_panel_and_vps_sources_separate(qtbot, database,
     window.show()
     buttons = window.workspace.navigation
     dashboard = window.dashboard
-    assert [buttons.button(i).text() for i in range(6)] == [
-        "总览", "Proxyseller", "3X-UI", "搬瓦工VPS", "历史记录", "系统设置",
+    assert [buttons.button(i).text() for i in range(7)] == [
+        "总览", "Proxyseller", "3X-UI", "搬瓦工VPS", "KripiCard", "历史记录", "系统设置",
     ]
     assert buttons.checkedId() == 0
     version_label = window.workspace.version_label
     assert version_label.text() == f"v{application_version()}"
     assert version_label.parentWidget().objectName() == "sidebar"
-    assert version_label.geometry().top() >= buttons.button(5).geometry().bottom()
+    assert version_label.geometry().top() >= buttons.button(6).geometry().bottom()
     assert dashboard.metrics["CPU"][0].text() == "—"
     assert dashboard.billing_ring.usage is None
     assert dashboard.socket_count.text() == "—"
@@ -78,9 +78,10 @@ def test_sidebar_dashboard_keeps_panel_and_vps_sources_separate(qtbot, database,
     assert dashboard.used.text() == "已用 2.00 GB"
     assert dashboard.billing_ring.usage == 25
 
-    buttons.button(5).click()
+    buttons.button(6).click()
     assert window.tabs.currentWidget() is window.settings
     assert [window.settings.tabText(i) for i in range(3)] == ["VPS 连接", "Proxyseller 连接", "3X-UI 面板连接"]
+    assert window.settings.tabText(window.settings.indexOf(window.kripicard.settings)) == "KripiCard 连接"
     window.settings.setCurrentWidget(window.panel.settings)
     window.panel.address.setText("https://panel.example.test/private-prefix/")
     window.panel.token.setText("fixture-token")
@@ -187,7 +188,7 @@ def test_settings_and_history_use_only_redacted_metadata(qtbot, database, monkey
     qtbot.addWidget(window)
     window.show()
     assert not window.proxies.sync_button.isEnabled()
-    window.workspace.navigation.button(5).click()
+    window.workspace.navigation.button(6).click()
     window.settings.setCurrentWidget(window.isp_settings)
     assert window.tabs.currentWidget() is window.settings
     window.isp_settings.key_input.setText("fake-credential")
@@ -232,7 +233,7 @@ def test_ui_workflow_with_mock_supplier_and_export(qtbot, database, respx_mock, 
         window = MainWindow(repo, store, SyncService(database))
         qtbot.addWidget(window)
         window.show()
-        window.workspace.navigation.button(5).click()
+        window.workspace.navigation.button(6).click()
         window.settings.setCurrentWidget(window.isp_settings)
         window.isp_settings.key_input.setText(key)
         window.isp_settings.save_key.click()

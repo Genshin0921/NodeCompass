@@ -21,6 +21,7 @@ from proxy_manager.storage.repositories import Repository
 from proxy_manager.ui.dashboard import Dashboard
 from proxy_manager.ui.isp_purchase_dialog import ISPPurchaseDialog
 from proxy_manager.ui.pages.history import HistoryPage
+from proxy_manager.ui.pages.kripicard import KripiCardPage
 from proxy_manager.ui.pages.geo_settings import GeoSettings
 from proxy_manager.ui.pages.general_settings import GeneralSettings
 from proxy_manager.ui.pages.overview import OverviewPage
@@ -94,6 +95,7 @@ class MainWindow(QMainWindow):
         self.overview = OverviewPage()
         self.proxies.layout().addWidget(self.overview)
         self.history = HistoryPage()
+        self.kripicard = KripiCardPage(self.start_job)
         self.isp_settings = SettingsPage(directory)
         self.vps = VpsPanel(repository.database, retention_enabled=retention_enabled)
         self.panel = PanelMonitor(
@@ -105,12 +107,13 @@ class MainWindow(QMainWindow):
         self.settings.addTab(self.vps.settings, "VPS 连接")
         self.settings.addTab(self.isp_settings, "Proxyseller 连接")
         self.settings.addTab(self.panel.settings, "3X-UI 面板连接")
+        self.settings.addTab(self.kripicard.settings, "KripiCard 连接")
         self.settings.addTab(self.geo_settings, "IP 归属地")
         self.settings.addTab(self.general_settings, "常规")
         self.geo_settings.changed.connect(self.refresh_geo)
         self.dashboard = Dashboard()
         self.workspace = Workspace((("总览", self.dashboard), ("Proxyseller", self.proxies), ("3X-UI", self.panel),
-                                    ("搬瓦工VPS", self.vps),
+                                    ("搬瓦工VPS", self.vps), ("KripiCard", self.kripicard),
                                     ("历史记录", self.history), ("系统设置", self.settings)))
         self.tabs = self.workspace.stack
         self.tabs.currentChanged.connect(
@@ -229,6 +232,7 @@ class MainWindow(QMainWindow):
         busy = self.worker is not None
         has_key = self.credential is not None
         self.proxies.set_busy(busy, has_key, self.cancel is not None)
+        self.kripicard.set_busy(busy)
         self.isp_settings.update_state(has_key, busy, self.key_read_failed)
 
     def open_isp_purchase(self) -> None:

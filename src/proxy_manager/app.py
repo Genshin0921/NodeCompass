@@ -1,7 +1,7 @@
 import argparse
 import sys
 
-from PySide6.QtCore import QCoreApplication, QEvent, QLockFile
+from PySide6.QtCore import QCoreApplication, QEvent, QLockFile, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from proxy_manager.branding import APP_NAME
@@ -52,6 +52,7 @@ def main() -> int:
         window.exit_ready.connect(app.quit)
         window.show()
         confirm_history_startup(path)
+        QTimer.singleShot(0, window, window.kripicard.load_cards)
         result = app.exec()
         # Dispose the window and its native children while QApplication and the database still exist.
         window.deleteLater()
