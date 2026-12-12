@@ -331,6 +331,9 @@ def test_main_window_waits_asynchronously_for_vps_jobs(qtbot, database, monkeypa
     from proxy_manager.services.sync import SyncService
     from proxy_manager.storage.repositories import Repository
     from proxy_manager.ui.main_window import MainWindow
+    from proxy_manager.ui import panel_monitor
+
+    monkeypatch.setattr(panel_monitor, "PanelCredentialStore", lambda: Mock(load=Mock(return_value=None)))
 
     started, finished = Event(), Event()
 

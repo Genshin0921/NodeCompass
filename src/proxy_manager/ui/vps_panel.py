@@ -54,6 +54,7 @@ class VpsPanel(QWidget):
         self.next_retention = monotonic() + 60
         self.confirmation = None
         self.api_paused = False
+        self.ssh_snapshot = False
         self.closing = False
         self.pending = deque(maxlen=2048)
         self.next_maintenance = 0
@@ -110,8 +111,11 @@ class VpsPanel(QWidget):
         self.timer.setInterval(200)
         self.timer.timeout.connect(self.tick)
         self.timer.start()
-        if self.profile.auto_ssh and self.profile.ssh_host:
-            QTimer.singleShot(0, self, self.start_monitoring)
+
+    def refresh_on_startup(self):
+        self.start_api(forced=True)
+        if self.profile.endpoint:
+            self.start_monitoring(snapshot=not self.profile.auto_ssh)
 
     def _busy(self):
         return any((self.api_job, self.ssh_job, self.monitor, self.confirmation, self.writer, self.pending))
@@ -341,7 +345,7 @@ class VpsPanel(QWidget):
         box.open()
         self._buttons()
 
-    def start_monitoring(self):
+    def start_monitoring(self, *, snapshot=False):
         if self.closing or not self.profile.endpoint or any((self.ssh_job, self.confirmation)):
             return
         if self.monitor:
@@ -353,9 +357,11 @@ class VpsPanel(QWidget):
             if pin is None:
                 self._status("请先测试 SSH 连接并确认主机指纹。")
                 return
+            self.ssh_snapshot = snapshot
             self.monitor = MonitoringWorker(profile.endpoint, pin, ssh_auth(profile), interface=profile.interface,
                                             x_ui_version=Version(profile.x_ui_version) if profile.x_ui_version else None,
-                                            xray_version=Version(profile.xray_version) if profile.xray_version else None)
+                                            xray_version=Version(profile.xray_version) if profile.xray_version else None,
+                                            snapshot=snapshot)
             self.history_paused = False
             self.write_failures = 0
             self.write_after = 0
@@ -468,6 +474,9 @@ class VpsPanel(QWidget):
         if self.monitor is None:
             return
         samples = self.monitor.drain()
+        stopped = not self.monitor.running
+        if stopped:
+            samples.extend(self.monitor.drain())
         if samples:
             self.pending.extend(samples)
             last = samples[-1]
@@ -484,10 +493,11 @@ class VpsPanel(QWidget):
                 self._status("采集缺失，保留最近有效数据。")
             if last.interfaces:
                 self.update_interfaces(last.interfaces)
-        if not self.monitor.running:
-            stopped = self.monitor.drain()
-            self.pending.extend(stopped)
-            if not ((stopped or samples) and (stopped or samples)[-1].error):
+        if stopped:
+            if self.ssh_snapshot:
+                if samples and not samples[-1].error:
+                    self._status("SSH 启动采样完成。")
+            elif not (samples and samples[-1].error):
                 self.pending.append(Sample(monotonic(), Bandwidth("missing"), None))
                 self._status("SSH 采集已停止。")
             self.monitor = None

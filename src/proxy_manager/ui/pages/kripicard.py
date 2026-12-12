@@ -4,9 +4,10 @@ from threading import Event
 from time import monotonic
 
 from PySide6.QtCore import QSize, QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLineEdit,
-    QListWidget, QListWidgetItem, QPushButton, QSplitter, QStackedWidget, QTableWidget,
+    QListWidget, QListWidgetItem, QPushButton, QSplitter, QStackedWidget, QStyledItemDelegate, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -59,6 +60,15 @@ TRANSACTION_REASONS = {
 }
 EMPTY = "接口未提供"
 BEIJING = timezone(timedelta(hours=8))
+CARD_COLORS = {"active": "#15653d", "deleted": "#a72a30"}
+
+
+class CardListDelegate(QStyledItemDelegate):
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        foreground = index.data(Qt.ItemDataRole.ForegroundRole)
+        if isinstance(foreground, QBrush):
+            option.palette.setBrush(QPalette.ColorRole.HighlightedText, foreground)
 
 
 def _message(reason):
@@ -151,6 +161,7 @@ class KripiCardPage(QWidget):
         self.settings.credentials_changed.connect(self.credentials_changed)
         self.refresh = QPushButton("刷新卡片")
         self.cards = QListWidget()
+        self.cards.setItemDelegate(CardListDelegate(self.cards))
         self.card_scroll = SmoothWheelScroll(self.cards)
         self.cards.setMinimumWidth(230)
         self.cards.setSpacing(5)
@@ -159,7 +170,7 @@ class KripiCardPage(QWidget):
             "QListWidget { background: #f1f6fd; border: 0; }"
             "QListWidget::item { border: 1px solid #d3e2f5; border-radius: 7px; "
             "background: white; padding: 8px; }"
-            "QListWidget::item:selected { background: #dfecff; border-color: #5392e5; color: #133d71; }"
+            "QListWidget::item:selected { background: #dfecff; border-color: #5392e5; }"
         )
         self.status = plain()
         self.status.setWordWrap(True)
@@ -232,7 +243,7 @@ class KripiCardPage(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.verticalHeader().hide()
-        for column, width in enumerate((150, 65, 105, 90, 64)):
+        for column, width in enumerate((150, 65, 185, 90, 64)):
             self.table.setColumnWidth(column, width)
         detail_layout = QVBoxLayout(self.detail)
         detail_layout.addWidget(face)
@@ -364,12 +375,15 @@ class KripiCardPage(QWidget):
             stamp = parse_time(card.created_at)
             identity = " · ".join(filter(None, (f"•••• {card.last4}" if card.last4 else "", card.expiry)))
             amount = f"US${card.balance.amount:,.2f}" if card.balance.amount is not None else "暂不可用"
-            state = CARD_STATUS.get(card.status.casefold(), card.status or "—")
+            status = card.status.casefold()
+            state = CARD_STATUS.get(status, card.status or "—")
             created = stamp.strftime("%Y-%m-%d") if stamp else "—"
             item = QListWidgetItem(f"{i + 1:02d}  {card.name or '虚拟卡'}\n"
                                    f"{identity or '—'}   ·   {state}\n"
                                    f"{amount}   ·   {created}")
             item.setSizeHint(QSize(0, 78))
+            if status in CARD_COLORS:
+                item.setForeground(QColor(CARD_COLORS[status]))
             self.cards.addItem(item)
         active = sum(card.status.casefold() == "active" for card in cards)
         self.set_summary(0, str(len(cards)), f"{active} 张有效")
@@ -496,7 +510,9 @@ class KripiCardPage(QWidget):
                                        row.merchant, amount, TRANSACTION_STATUS.get(row.status, row.status),
                                        reason)):
                 item = QTableWidgetItem(value or "—")
-                if j == 5 and value:
+                if j == 2 and value:
+                    item.setToolTip(f"<qt>{escape(value)}</qt>")
+                elif j == 5 and value:
                     original = row.reason or row.reason_code
                     tooltip = escape(value) if value == original else f"{escape(value)}<br>{escape(original)}"
                     item.setToolTip(f"<qt>{tooltip}</qt>")

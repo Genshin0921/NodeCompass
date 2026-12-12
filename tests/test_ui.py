@@ -8,6 +8,40 @@ from proxy_manager.storage.repositories import Repository
 from proxy_manager.ui.main_window import MainWindow
 
 
+def test_startup_refreshes_configured_services_without_page_navigation(qtbot, database, monkeypatch):
+    from proxy_manager.provider.panel_client import PanelCredentials, PanelRows, parse_status
+    from proxy_manager.storage.vps_repository import VpsProfile, VpsRepository
+    from proxy_manager.ui import panel_inventory, panel_monitor, vps_panel
+
+    panel_key = PanelCredentials("https://panel.example.test/", "fixture-token")
+    monkeypatch.setattr(panel_monitor, "PanelCredentialStore", lambda: Mock(load=Mock(return_value=panel_key)))
+    status = Mock(return_value=parse_status({"success": True, "obj": {"cpu": 15}}))
+    inventory = Mock(return_value=PanelRows((), 0))
+    monkeypatch.setattr(panel_monitor, "fetch_status", status)
+    monkeypatch.setattr(panel_inventory, "fetch_all_clients", inventory)
+    vps = VpsRepository(database)
+    vps.save(vps.prepare(VpsProfile(veid="123")))
+    kiwi = Mock(return_value={})
+    monkeypatch.setattr(vps_panel, "refresh_kiwi", kiwi)
+    credentials = Mock(load=Mock(return_value=StoredCredential("fixture", "fake")))
+    sync = Mock()
+    sync.run.side_effect = RuntimeError("fixture failure")
+    window = MainWindow(Repository(database), credentials, sync)
+    qtbot.addWidget(window)
+    card_list = Mock()
+    monkeypatch.setattr(window.kripicard, "load_cards", card_list)
+    window.show()
+    window.refresh_on_startup()
+    qtbot.waitUntil(lambda: card_list.called and status.called and inventory.called and kiwi.called)
+    assert window.tabs.currentWidget() is window.dashboard
+    sync.run.assert_called_once()
+    card_list.assert_called_once()
+    inventory.assert_called_once()
+    assert len(kiwi.call_args.args[2]) == 3
+    window.close()
+    qtbot.waitUntil(lambda: not window.isVisible())
+
+
 def test_sidebar_dashboard_keeps_panel_and_vps_sources_separate(qtbot, database, monkeypatch):
     from datetime import UTC, datetime
     from time import time
@@ -46,9 +80,13 @@ def test_sidebar_dashboard_keeps_panel_and_vps_sources_separate(qtbot, database,
     buttons = window.workspace.navigation
     dashboard = window.dashboard
     assert [buttons.button(i).text() for i in range(7)] == [
-        "总览", "Proxyseller", "3X-UI", "搬瓦工VPS", "KripiCard", "历史记录", "系统设置",
+        "总览", "ISP代理", "3X-UI", "VPS", "虚拟卡", "历史记录", "系统设置",
     ]
     assert buttons.checkedId() == 0
+    for index, title in ((1, "Proxyseller"), (3, "搬瓦工VPS"), (4, "KripiCard")):
+        buttons.button(index).click()
+        assert window.workspace.heading.text() == title
+    buttons.button(0).click()
     version_label = window.workspace.version_label
     assert version_label.text() == f"v{application_version()}"
     assert version_label.parentWidget().objectName() == "sidebar"

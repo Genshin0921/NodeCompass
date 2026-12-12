@@ -198,7 +198,8 @@ class KripiCardClient:
         for row in data["transactions"]:
             kind = _safe_description(row.get("type"), self._key)
             currency = _text(row.get("currency"), 3)
-            # OTP entries are history events. Their text can contain a live code.
+            # KripiCard places the verification message in the merchant field.
+            # Keep the displayed code out of diagnostic reprs and reason metadata.
             otp = kind.casefold() == "otp"
             if otp:
                 is_verification = (row.get("reason") == "Card verification"
@@ -210,7 +211,7 @@ class KripiCardClient:
                 reason_code = _safe_description(row.get("reason_code"), self._key)
             rows.append(Transaction(
                 _safe_description(row.get("date"), self._key), kind,
-                "" if otp else _safe_description(row.get("merchant"), self._key), _money(row.get("amount")),
+                _safe_description(row.get("merchant"), self._key), _money(row.get("amount")),
                 currency if CURRENCY.fullmatch(currency) else "",
                 _safe_description(row.get("status"), self._key),
                 reason, reason_code,

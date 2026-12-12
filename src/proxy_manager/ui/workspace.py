@@ -6,7 +6,7 @@ from .cards import text_label
 
 
 class Workspace(QWidget):
-    def __init__(self, pages):
+    def __init__(self, pages, *, navigation_labels=None):
         super().__init__()
         self.setObjectName("workspace")
         shell = QHBoxLayout(self)
@@ -35,10 +35,12 @@ class Workspace(QWidget):
         shell.addWidget(body, 1)
 
         self.navigation = QButtonGroup(self)
+        self.titles = tuple(title for title, _ in pages)
+        navigation_labels = navigation_labels or {}
         for index, (title, page) in enumerate(pages):
             if index == len(pages) - 2:
                 navigation.addStretch()
-            button = QPushButton(title)
+            button = QPushButton(navigation_labels.get(title, title))
             button.setCheckable(True)
             button.setProperty("role", "navigation")
             self.navigation.addButton(button, index)
@@ -58,7 +60,7 @@ class Workspace(QWidget):
         button = self.navigation.button(index)
         if button is not None:
             button.setChecked(True)
-            self.heading.setText(button.text())
+            self.heading.setText(self.titles[index])
 
 
 WORKSPACE_STYLE = """

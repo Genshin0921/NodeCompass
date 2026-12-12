@@ -82,7 +82,8 @@ class MonitoringWorker:
 
     def __init__(self, endpoint: Endpoint, approved: HostIdentity, auth: PasswordAuth | KeyAuth,
                  *, interface: str | None = None, interval: float = 5,
-                 x_ui_version: Version | None = None, xray_version: Version | None = None):
+                 x_ui_version: Version | None = None, xray_version: Version | None = None,
+                 snapshot: bool = False):
         if not math.isfinite(interval) or interval <= 0:
             raise ValueError("ssh_invalid_sampling_interval")
         if type(approved) is not HostIdentity or approved.endpoint != endpoint:
@@ -93,6 +94,7 @@ class MonitoringWorker:
         self._interface = interface
         self._interval = interval
         self._versions = (x_ui_version, xray_version)
+        self.snapshot = snapshot
         self._state_lock = Lock()
         self._stop = Event()
         self._wake = Event()
@@ -166,6 +168,7 @@ class MonitoringWorker:
     def _run(self) -> None:
         retry_delay = self._interval
         attempts = 0
+        remaining = 2 if self.snapshot else None
         while not self._stop.is_set():
             client = SshClient(self._endpoint)
             with self._state_lock:
@@ -185,6 +188,10 @@ class MonitoringWorker:
                         collector.reset_network()
                         selection = revision
                     self._publish(collector.collect(client, interface, *self._versions))
+                    if remaining is not None:
+                        remaining -= 1
+                        if remaining == 0:
+                            return
                     retry_delay = self._interval
                     attempts = 0
                     self._wake.wait(max(0, self._interval - (monotonic() - started)))
@@ -194,7 +201,7 @@ class MonitoringWorker:
                 attempts += 1
                 exhausted = code in _RETRYABLE and attempts >= 5
                 self._publish(_network_gap("ssh_retry_exhausted" if exhausted else code))
-                if code not in _RETRYABLE or exhausted:
+                if self.snapshot or code not in _RETRYABLE or exhausted:
                     return
             finally:
                 client.close()

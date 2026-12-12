@@ -246,3 +246,31 @@ def test_worker_terminates_on_changed_pin_without_retry(monkeypatch):
     assert not worker._thread.is_alive()
     assert len(clients) == 1
     assert worker.drain()[0].error == "ssh_host_key_changed"
+
+
+def test_startup_snapshot_samples_twice_and_closes_ssh(monkeypatch):
+    endpoint = Endpoint("127.0.0.1")
+    pin = HostIdentity(endpoint, "ssh-rsa", "SHA256:fixture")
+    auth = PasswordAuth("monitor", "fixture")
+    clients = []
+
+    class Client(FixtureClient):
+        def __init__(self, target):
+            assert target == endpoint
+            super().__init__()
+            clients.append(self)
+            self.closed = False
+
+        def connect(self, approved, credentials):
+            assert (approved, credentials) == (pin, auth)
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(scheduler, "SshClient", Client)
+    worker = MonitoringWorker(endpoint, pin, auth, interval=0.05, snapshot=True)
+    worker.start()
+    worker._thread.join(3)
+    assert not worker.running
+    assert len(clients) == 1 and clients[0].closed
+    assert [sample.bandwidth.state for sample in worker.drain()] == ["baseline", "ok"]

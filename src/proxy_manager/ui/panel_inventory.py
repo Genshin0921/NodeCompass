@@ -159,6 +159,7 @@ class PanelInventory(QWidget):
         self.geo_pending = True
         self.geo_expected = None
         self.geo_retry_at = 0
+        self.startup_geo = False
         self.geo_message = "等待读取配置代理地区"
         self.linked_active = False
         self.credentials = None
@@ -354,7 +355,8 @@ class PanelInventory(QWidget):
     def hideEvent(self, event):
         if not self.linked_active:
             self.client_timer.stop()
-            self.geo_timer.stop()
+            if not self.startup_geo:
+                self.geo_timer.stop()
             if not self.closing:
                 self.reset_sampling(stale=True)
         super().hideEvent(event)
@@ -370,9 +372,15 @@ class PanelInventory(QWidget):
                 self.geo_timer.start()
         else:
             self.client_timer.stop()
-            self.geo_timer.stop()
+            if not self.startup_geo:
+                self.geo_timer.stop()
             if not self.closing:
                 self.reset_sampling(stale=True)
+
+    def refresh_on_startup(self):
+        if self.credentials is not None and not self.closing:
+            self.startup_geo = self.geo is not None
+            self.refresh_clients()
 
     def refresh_clients(self):
         if self.closing or self.job is not None or self.credentials is None:
@@ -583,6 +591,7 @@ class PanelInventory(QWidget):
     def finish_clients(self, worker):
         self.geo_wait_for_clients = False
         if worker.failed or isinstance(worker.result, str):
+            self.startup_geo = False
             if self.geo is not None:
                 if worker.result in {"auth", "path", "redirect"}:
                     self.invalidate_geo()
@@ -597,6 +606,10 @@ class PanelInventory(QWidget):
             self.display(*worker.result)
             if not self.tracking_visible():
                 self.reset_sampling()
+            if self.startup_geo:
+                self.geo_tick()
+                if self.startup_geo:
+                    self.geo_timer.start()
 
     def finish_subscription(self, worker):
         if worker.failed or worker.result in ERRORS:
@@ -641,7 +654,8 @@ class PanelInventory(QWidget):
             self.render()
 
     def geo_tick(self):
-        if self.geo is None or self.closing or not self.tracking_visible():
+        visible = self.tracking_visible()
+        if self.geo is None or self.closing or not (visible or self.startup_geo):
             return
         if self.geo_worker is not None:
             if self.geo_worker.is_alive():
@@ -683,8 +697,16 @@ class PanelInventory(QWidget):
                         self.geo_message = GEO_STATES["changed"]
                     self.geo_retry_at = monotonic() + GEO_RETRY_INTERVAL
                 self.repaint_geo()
+            self.startup_geo = False
+            if not visible:
+                self.geo_timer.stop()
+                return
         if (not self.credentials or self.data is None or not self.data.rows or self.online_stale
                 or self.geo_wait_for_clients or not self.geo_pending or monotonic() < self.geo_retry_at):
+            if not self.geo_wait_for_clients:
+                self.startup_geo = False
+                if not visible:
+                    self.geo_timer.stop()
             return
         self.geo_message = "正在核对配置代理地区…"
         self.repaint_geo()

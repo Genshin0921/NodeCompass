@@ -1,4 +1,5 @@
 from datetime import datetime
+from dataclasses import replace
 from decimal import Decimal
 import json
 from types import SimpleNamespace
@@ -19,6 +20,7 @@ KEY = "fixture-kripicard-key"
 CARD_ID = "fixture-card"
 NUMBER = "4111111111111111"
 CVV = "012"
+OTP_MERCHANT = "Verification code 333777"
 
 
 class Fixture:
@@ -53,7 +55,7 @@ class Fixture:
                 {"date": "2026-04-12 10:44:00", "type": "Authorize", "merchant": "Fixture Merchant",
                  "status": "failed", "amount": 2.18, "currency": "USD", "reason": "Insufficient funds",
                  "reason_code": "insufficient_funds"},
-                {"date": "2026-04-12 11:00:00", "type": "OTP", "merchant": "Fixture code 333777",
+                {"date": "2026-04-12 11:00:00", "type": "OTP", "merchant": OTP_MERCHANT,
                  "status": "success", "amount": 0, "currency": "USD", "reason": "333777",
                  "reason_code": "333777"},
             ]}}
@@ -74,7 +76,9 @@ def test_documented_read_only_operations_and_explicit_reveal():
     assert NUMBER not in repr(visible) and CVV not in repr(visible.secrets)
     assert history.rows[0].amount == Decimal("2.18") and history.partial
     assert history.rows[0].reason_code == "insufficient_funds"
-    assert not history.rows[1].merchant and not history.rows[1].reason and not history.rows[1].reason_code
+    assert history.rows[1].merchant == OTP_MERCHANT
+    assert "333777" not in repr(history.rows[1])
+    assert not history.rows[1].reason and not history.rows[1].reason_code
     assert fixture.requests == ["list", "carddetails", "carddetails", "transactions"]
 
 
@@ -85,6 +89,18 @@ def test_unknown_balance_is_not_zero():
         assert card.balance.amount is None
         assert client.get_card(card).balance.amount is None
         assert client.transactions(card).balance.amount is None
+
+
+def test_card_list_colors_active_deleted_and_neutral(qtbot):
+    fixture = Fixture()
+    with fixture.client(KEY) as client:
+        active, = client.list_cards()
+    page = KripiCardPage(lambda *_: None, store=Mock(load=Mock(return_value=None)))
+    qtbot.addWidget(page)
+    page.show_cards((active, replace(active, status="deleted"), replace(active, status="frozen")))
+    assert page.cards.item(0).foreground().color().name() == "#15653d"
+    assert page.cards.item(1).foreground().color().name() == "#a72a30"
+    assert not page.cards.item(2).data(Qt.ItemDataRole.ForegroundRole)
 
 
 def test_redirect_never_forwards_api_key():
@@ -139,6 +155,10 @@ def test_page_shows_complete_card_face_and_clears_when_hidden(qtbot):
     assert page.table.rowCount() == 2 and "部分记录" in page.transaction_status.text()
     assert page.table.item(0, 5).text() == "余额不足"
     assert "Insufficient funds" in page.table.item(0, 5).toolTip()
+    assert page.table.item(0, 2).text() == "Fixture Merchant"
+    assert page.table.item(1, 1).text() == "验证码验证"
+    assert page.table.item(1, 2).text() == OTP_MERCHANT
+    assert OTP_MERCHANT in page.table.item(1, 2).toolTip()
     assert page.table.item(1, 5).text() == "—"
     assert fixture.requests == ["list", "transactions", "carddetails", "transactions"]
     page.hide()
@@ -183,7 +203,7 @@ def test_transaction_reason_localization_fallback(reason, code, display):
     assert _transaction_reason(reason, code) == display
 
 
-def test_otp_can_display_fixed_verification_label_without_exposing_code():
+def test_otp_can_display_fixed_verification_label_without_repeating_code_in_reason():
     fixture = Fixture()
 
     def respond(request):
@@ -197,7 +217,7 @@ def test_otp_can_display_fixed_verification_label_without_exposing_code():
     with KripiCardClient(KEY, transport=httpx.MockTransport(respond)) as client:
         card, = client.list_cards()
         verification = client.transactions(card).rows[1]
-    assert not verification.merchant and not verification.reason_code
+    assert verification.merchant == OTP_MERCHANT and not verification.reason_code
     assert _transaction_reason(verification.reason, verification.reason_code) == "卡片验证"
 
 

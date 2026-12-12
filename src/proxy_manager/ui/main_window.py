@@ -80,6 +80,7 @@ class MainWindow(QMainWindow):
         self.job_timer.timeout.connect(self.job_finished)
         self.cancel: Event | None = None
         self.on_done: Callable[[object], None] | None = None
+        self.startup_cards_pending = False
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon(str(Path(__file__).resolve().parents[1] / "assets" / "app.png")))
@@ -114,7 +115,8 @@ class MainWindow(QMainWindow):
         self.dashboard = Dashboard()
         self.workspace = Workspace((("总览", self.dashboard), ("Proxyseller", self.proxies), ("3X-UI", self.panel),
                                     ("搬瓦工VPS", self.vps), ("KripiCard", self.kripicard),
-                                    ("历史记录", self.history), ("系统设置", self.settings)))
+                                    ("历史记录", self.history), ("系统设置", self.settings)),
+                                   navigation_labels={"Proxyseller": "ISP代理", "搬瓦工VPS": "VPS", "KripiCard": "虚拟卡"})
         self.tabs = self.workspace.stack
         self.tabs.currentChanged.connect(
             lambda index: self.panel.inventory.set_linked_active(self.tabs.widget(index) is self.proxies))
@@ -140,6 +142,19 @@ class MainWindow(QMainWindow):
     def open_settings(self, page) -> None:
         self.settings.setCurrentWidget(page)
         self.tabs.setCurrentWidget(self.settings)
+
+    def refresh_on_startup(self) -> None:
+        self.panel.start()
+        self.panel.inventory.refresh_on_startup()
+        self.vps.refresh_on_startup()
+        self.startup_cards_pending = True
+        self.start_sync()
+        self.load_startup_cards()
+
+    def load_startup_cards(self) -> None:
+        if self.startup_cards_pending and self.worker is None:
+            self.startup_cards_pending = False
+            self.kripicard.load_cards()
 
     def refresh_billing(self) -> None:
         self.dashboard.show_billing(self.vps)
@@ -335,6 +350,8 @@ class MainWindow(QMainWindow):
         finally:
             if self.upgrade_exit_requested:
                 QTimer.singleShot(0, self, self.request_exit)
+            elif self.startup_cards_pending:
+                QTimer.singleShot(0, self, self.load_startup_cards)
         try:
             self.refresh_history()
         except Exception:
