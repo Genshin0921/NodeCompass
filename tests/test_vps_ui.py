@@ -358,3 +358,39 @@ def test_main_window_waits_asynchronously_for_vps_jobs(qtbot, database, monkeypa
     assert finished.is_set()
     assert not window.vps.timer.isActive()
     assert window.vps.api_job is None
+
+
+def test_vps_speed_charts_hover_and_history_ranges(qtbot, monkeypatch):
+    from PySide6.QtCore import QPointF
+    from proxy_manager.storage.vps_repository import ChartPoint
+    from proxy_manager.ui import vps_views
+    from proxy_manager.ui.speed_chart import SpeedChart
+
+    now = 1_750_000_000
+    monkeypatch.setattr(vps_views, "time", lambda: now)
+    points = [ChartPoint(now - 20, 2, 3, "eth0"), ChartPoint(now - 15, 5, 1, "eth0"),
+              ChartPoint(now - 10, 1, 2, "eth1"), ChartPoint(now - 5, None, None),
+              ChartPoint(now, 0, 4, "eth1")]
+    overview, bandwidth = vps_views.OverviewView(), vps_views.BandwidthView()
+    for view in (overview, bandwidth):
+        qtbot.addWidget(view)
+    overview.show_network(points, points[-1], 15)
+    bandwidth.show_data(points, points[-1], "", None)
+    for chart in (overview.chart, bandwidth.chart):
+        assert isinstance(chart, SpeedChart)
+        assert chart.legend == ("接收 RX", "发送 TX")
+        assert chart._reading(now - 16, 1) == (now - 15, 5, 1)
+        assert chart._reading(now - 12, 1)[1:] == (None, None)
+        assert chart._reading(now - 5, 1)[1:] == (None, None)
+        assert chart._reading(now, 1)[1:] == (0, 4)
+        chart.resize(800, 240)
+        before = chart.grab().toImage()
+        plot = chart._plot
+        chart._hover = QPointF(chart._area.right() - 1, chart._area.center().y())
+        assert chart.grab().toImage() != before
+        assert chart._plot is plot
+    for index, hours in ((1, 24), (2, 168)):
+        bandwidth.range.setCurrentIndex(index)
+        bandwidth.show_data(points, points[-1], "", None)
+        assert bandwidth.chart._view[0] == now - hours * 3600
+        assert not bandwidth.chart.grab().isNull()

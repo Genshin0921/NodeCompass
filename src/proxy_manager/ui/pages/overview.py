@@ -23,7 +23,7 @@ class OverviewPage(QWidget):
         layout.setColumnStretch(5, 1)
         for row, column, title, value in (
             (0, 0, "API Key", self.account),
-            (1, 0, "已保存 Proxyseller 代理", self.total),
+            (1, 0, "已保存 ISP 代理", self.total),
             (0, 3, "上次成功同步（UTC）", self.last_success),
             (1, 3, "最近同步（UTC）", self.last_sync),
         ):

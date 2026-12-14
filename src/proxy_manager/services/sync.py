@@ -5,12 +5,14 @@ from threading import Event, Lock
 from sqlalchemy import delete
 from sqlalchemy.exc import SQLAlchemyError
 
+from proxy_manager.provider.proxy_cheap import CheapClient, ProxyCheapKeys
 from proxy_manager.provider.client import ProxySellerClient
 from proxy_manager.provider.errors import ProviderError
 from proxy_manager.provider.schemas import ProxyItem, ProxyPage
 from proxy_manager.security.credentials import StoredCredential
 from proxy_manager.security.dpapi import PasswordProtectionError, protect_password
 from proxy_manager.storage.database import Database
+from proxy_manager.storage.repositories import Repository
 from proxy_manager.storage.models import Operation, Proxy, SyncRun, utc_now
 
 
@@ -71,7 +73,7 @@ class SyncService:
         self.per_page = per_page
         self._lock = Lock()
 
-    def run(self, credential: StoredCredential, cancel: Event | None = None) -> SyncResult:
+    def run(self, credential: StoredCredential | ProxyCheapKeys, cancel: Event | None = None) -> SyncResult:
         if not self._lock.acquire(blocking=False):
             return SyncResult("failed", reason="sync_in_progress")
         try:
@@ -79,10 +81,18 @@ class SyncService:
         finally:
             self._lock.release()
 
-    def _run(self, credential: StoredCredential, cancel: Event) -> SyncResult:
+    def _run(self, credential: StoredCredential | ProxyCheapKeys, cancel: Event) -> SyncResult:
         started = utc_now()
         try:
-            items = _read_all(credential.key, self.per_page, cancel)
+            _ensure_active(cancel)
+            if isinstance(credential, ProxyCheapKeys):
+                items = CheapClient(credential).proxies()
+                # A transient empty listing must not erase the last usable snapshot.
+                if not items:
+                    if Repository(self.database).list_proxies(credential.profile_id):
+                        raise ProviderError("empty_list")
+            else:
+                items = _read_all(credential.key, self.per_page, cancel)
             rows = []
             for item in items:
                 _ensure_active(cancel)
@@ -103,6 +113,8 @@ class SyncService:
             reason = error.kind
             if error.kind == "http_error":
                 reason = f"http_error_{error.status}"
+            if isinstance(credential, ProxyCheapKeys):
+                reason = "cheap_" + reason
             result = SyncResult("failed", reason=reason)
         except PasswordProtectionError:
             result = SyncResult("failed", reason="password_encryption_failed")
@@ -124,4 +136,5 @@ class SyncService:
                 profile_id=profile_id, started_at=started, finished_at=finished,
                 outcome=result.outcome, count=result.count, reason=result.reason,
             ))
-            session.add(Operation(happened_at=finished, action="sync", outcome=result.outcome))
+            action = "cheap_sync" if profile_id.startswith("cheap:") else "sync"
+            session.add(Operation(happened_at=finished, action=action, outcome=result.outcome))

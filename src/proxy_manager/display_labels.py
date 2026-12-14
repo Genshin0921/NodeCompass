@@ -8,6 +8,7 @@ COUNTRIES_EN = {
     name.casefold(): code for code, name in Locale("en").territories.items() if len(code) == 2
 }
 STATUS_LABELS = {
+    "pending": "分配中",
     "active": "活跃",
     "system_error": "系统错误",
     "ending": "即将到期",

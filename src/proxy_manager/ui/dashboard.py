@@ -8,7 +8,8 @@ from PySide6.QtWidgets import (
 
 from proxy_manager.provider.kiwivm_client import KiwiVMEndpoint
 from .cards import card, display_gb, text_label
-from .vps_charts import TrafficChart, UsageRing
+from .vps_charts import UsageRing
+from .speed_chart import SpeedChart
 from .vps_views import billing_values, local_stamp, percentage, renewal_text
 
 
@@ -54,8 +55,7 @@ class Dashboard(QScrollArea):
         self.speed = text_label("", "reading")
         self.panel_status = text_label("", "muted")
         self.configure_panel = QPushButton("配置 3X-UI 面板")
-        self.chart = TrafficChart("近 15 分钟 · Mbps", colors=("#2166d9", "#00859d"), grid=True,
-                                  legend=("下载", "上传"))
+        self.chart = SpeedChart("最近 15 分钟内 · Mbps", legend=("下载", "上传"))
         self.chart.setMinimumHeight(185)
         self._chart_points = None
         speed_layout.addWidget(self.speed)
@@ -139,7 +139,9 @@ class Dashboard(QScrollArea):
         if self._chart_points is not monitor.points:
             self._chart_points = monitor.points
             now = time()
-            self.chart.update_series(monitor.points, 12, bounds=(now - 900, now + 1))
+            first = monitor.points[0].timestamp if monitor.points else now
+            start = max(now - 900, min(now - 60, first))
+            self.chart.update_series(monitor.points, 12, bounds=(start, now))
 
     def show_billing(self, panel):
         service_stamp, service = panel.latest_kiwi.get(KiwiVMEndpoint.SERVICE_INFO, (None, {}))

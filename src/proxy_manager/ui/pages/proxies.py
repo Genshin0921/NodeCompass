@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (
     QPushButton, QTableView, QVBoxLayout, QWidget,
 )
 
+from proxy_manager.provider.proxy_cheap import supplier
 from proxy_manager.display_labels import natural_key, status_label
 from proxy_manager.services.proxy_query import ProxyQuery
 from proxy_manager.storage.models import Proxy
@@ -28,9 +29,13 @@ class ProxiesPage(QWidget):
         self.sort_column = TAG_COLUMN
         self.sort_order = Qt.SortOrder.AscendingOrder
         self.search = QLineEdit(placeholderText="搜索 IP、国家、州/省、城市、标签等")
+        self.vendor = QComboBox()
+        self.vendor.addItem("全部厂商", "")
+        for name in ("Proxy-Seller", "Proxy-Cheap"):
+            self.vendor.addItem(name, name)
         self.country = QComboBox()
         self.status = QComboBox()
-        self.sync_button = QPushButton("同步 Proxyseller")
+        self.sync_button = QPushButton("同步代理")
         self.purchase_button = QPushButton("购买 ISP 代理")
         self.cancel_button = QPushButton("取消同步")
         self.detail_button = QPushButton("查看详情")
@@ -50,7 +55,11 @@ class ProxiesPage(QWidget):
             QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed
         )
         header = self.table.horizontalHeader()
-        header.setStretchLastSection(True)
+        header.setStretchLastSection(False)
+        header.moveSection(self.model.columnCount() - 1, 2)
+        header.setSectionResizeMode(USAGE_COLUMN, header.ResizeMode.Stretch)
+        self.table.setColumnWidth(0, 140)
+        self.table.setColumnWidth(self.model.columnCount() - 1, 126)
         header.setSectionsClickable(True)
         header.setSortIndicator(self.sort_column, self.sort_order)
         header.setSortIndicatorShown(True)
@@ -59,7 +68,7 @@ class ProxiesPage(QWidget):
         self.table.selectionModel().selectionChanged.connect(self.update_selection)
 
         filters = QHBoxLayout()
-        for widget in (self.search, self.country, self.status):
+        for widget in (self.search, self.vendor, self.country, self.status):
             filters.addWidget(widget)
         self.actions = QHBoxLayout()
         for button in (
@@ -75,6 +84,7 @@ class ProxiesPage(QWidget):
         layout.addWidget(self.counter)
 
         self.search.textChanged.connect(self.apply_filters)
+        self.vendor.currentIndexChanged.connect(self.apply_filters)
         self.country.currentIndexChanged.connect(self.apply_filters)
         self.status.currentIndexChanged.connect(self.apply_filters)
         self.sync_button.clicked.connect(self.sync_requested)
@@ -85,8 +95,9 @@ class ProxiesPage(QWidget):
         self.set_busy(False, False, False)
         self.reload(None)
 
-    def reload(self, profile_id: str | None) -> None:
-        self.all_rows = self.query.load(profile_id)
+    def reload(self, profile_id: str | None, cheap_profile=None) -> None:
+        self.all_rows = self.query.load(profile_id) + self.query.load(cheap_profile)
+        self.model.seller_addresses = {row.address for row in self.all_rows if row.profile_id == profile_id}
         self.refresh_country_choices()
         self._facet(self.status, "全部状态", {status_label(row.status) for row in self.all_rows})
         self.apply_filters()
@@ -138,6 +149,8 @@ class ProxiesPage(QWidget):
             self.all_rows, self.search.text(), self.country.currentData() or "",
             self.status.currentData() or "", geo=self.geo, panel_links=self.model.panel_links,
         )
+        if self.vendor.currentData():
+            rows = [row for row in rows if supplier(row.profile_id) == self.vendor.currentData()]
         key = {TAG_COLUMN: lambda row: natural_key(tag) if (tag := self.model.tag_for(row)) else None,
                USAGE_COLUMN: self.model.usage_bytes_for,
                EXPIRY_COLUMN: lambda row: row.expires_on}[self.sort_column]
@@ -176,6 +189,7 @@ class ProxiesPage(QWidget):
 
     def set_busy(self, busy: bool, has_key: bool, cancellable: bool) -> None:
         self.busy = busy
+        self.vendor.setEnabled(not busy)
         self.purchase_button.setEnabled(has_key and not busy)
         self.model.editable = not busy
         self.sync_button.setEnabled(has_key and not busy)

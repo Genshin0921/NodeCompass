@@ -118,8 +118,18 @@ def test_sidebar_dashboard_keeps_panel_and_vps_sources_separate(qtbot, database,
 
     buttons.button(6).click()
     assert window.tabs.currentWidget() is window.settings
-    assert [window.settings.tabText(i) for i in range(3)] == ["VPS 连接", "Proxyseller 连接", "3X-UI 面板连接"]
-    assert window.settings.tabText(window.settings.indexOf(window.kripicard.settings)) == "KripiCard 连接"
+    assert [window.settings.tabText(i) for i in range(window.settings.count())] == [
+        "常规", "VPS 连接", "ISP 代理连接", "3X-UI 面板连接", "虚拟卡连接"]
+    assert window.general_settings.isAncestorOf(window.geo_settings)
+    window.settings.setCurrentWidget(window.vps_connections)
+    assert window.vps_connections.selector.currentIndex() == 0
+    assert not window.vps.settings.isVisible()
+    window.open_settings(window.vps.settings)
+    assert window.settings.currentWidget() is window.vps_connections
+    assert window.vps_connections.selector.currentText() == "搬瓦工"
+    assert window.vps_connections.stack.currentWidget() is window.vps.settings
+    window.open_settings(window.kripicard.settings)
+    assert window.card_connections.selector.currentText() == "KripiCard"
     window.settings.setCurrentWidget(window.panel.settings)
     window.panel.address.setText("https://panel.example.test/private-prefix/")
     window.panel.token.setText("fixture-token")
@@ -227,7 +237,7 @@ def test_settings_and_history_use_only_redacted_metadata(qtbot, database, monkey
     window.show()
     assert not window.proxies.sync_button.isEnabled()
     window.workspace.navigation.button(6).click()
-    window.settings.setCurrentWidget(window.isp_settings)
+    window.open_settings(window.isp_settings)
     assert window.tabs.currentWidget() is window.settings
     window.isp_settings.key_input.setText("fake-credential")
     window.isp_settings.save_key.click()
@@ -272,7 +282,7 @@ def test_ui_workflow_with_mock_supplier_and_export(qtbot, database, respx_mock, 
         qtbot.addWidget(window)
         window.show()
         window.workspace.navigation.button(6).click()
-        window.settings.setCurrentWidget(window.isp_settings)
+        window.open_settings(window.isp_settings)
         window.isp_settings.key_input.setText(key)
         window.isp_settings.save_key.click()
         window.tabs.setCurrentWidget(window.proxies)
@@ -321,7 +331,7 @@ def test_country_status_expiry_and_inline_annotations(qtbot, database, monkeypat
     window.show()
     page = window.proxies
     model = page.model
-    assert HEADERS == ("IP 地址", "标签", "国家", "州/省", "城市", "状态", "到期日", "本期已用流量")
+    assert HEADERS == ("IP 地址", "标签", "国家", "州/省", "城市", "状态", "到期日", "本期已用流量", "供应商")
     assert model.index(0, 1).data() == "—" and model.index(0, 7).data() == "—"
     assert model.index(0, 2).data() == "美国"
     assert model.index(1, 2).data() == "德国"

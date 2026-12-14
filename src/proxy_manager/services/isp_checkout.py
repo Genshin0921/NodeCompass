@@ -26,7 +26,26 @@ class CompletedPurchase:
     remembered: bool
 
 
-class ISPCheckout:
+class PendingOrder:
+    def _mark_pending(self):
+        try:
+            with self.pending.open("xb") as stream:
+                stream.write((datetime.now(UTC).isoformat() + "\n").encode("ascii"))
+                stream.flush()
+                fsync(stream.fileno())
+        except FileExistsError:
+            raise ProviderError("order_pending") from None
+        except OSError:
+            raise ProviderError("order_local") from None
+
+    def clear_pending(self):
+        try:
+            self.pending.unlink(missing_ok=True)
+        except OSError:
+            raise ProviderError("order_pending") from None
+
+
+class ISPCheckout(PendingOrder):
     def __init__(self, directory, credential, *, client_factory=ISPPurchaseClient):
         self.pending = directory / "isp-purchase-pending"
         profile = sha256(credential.profile_id.encode("utf-8")).hexdigest()
@@ -103,20 +122,3 @@ class ISPCheckout:
                 raise ProviderError("receipt_mismatch")
             self.clear_pending()
             return CompletedPurchase(receipt, self._remember(order))
-
-    def _mark_pending(self):
-        try:
-            with self.pending.open("xb") as stream:
-                stream.write((datetime.now(UTC).isoformat() + "\n").encode("ascii"))
-                stream.flush()
-                fsync(stream.fileno())
-        except FileExistsError:
-            raise ProviderError("order_pending") from None
-        except OSError:
-            raise ProviderError("order_local") from None
-
-    def clear_pending(self):
-        try:
-            self.pending.unlink(missing_ok=True)
-        except OSError:
-            raise ProviderError("order_pending") from None

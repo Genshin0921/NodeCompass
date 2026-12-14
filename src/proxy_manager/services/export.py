@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TextIO
 
+from proxy_manager.provider.proxy_cheap import supplier
 from proxy_manager.storage.models import Proxy
 from proxy_manager.storage.repositories import Repository
 
@@ -24,20 +25,24 @@ def _spreadsheet_text(value: str | None) -> str:
 
 def _csv(handle: TextIO, rows: list[Proxy]) -> None:
     writer = csv.writer(handle)
-    writer.writerow(CSV_FIELDS)
+    include_vendor = any(supplier(row.profile_id) == "Proxy-Cheap" for row in rows)
+    writer.writerow(CSV_FIELDS + (("supplier",) if include_vendor else ()))
     for row in rows:
         writer.writerow((
             _spreadsheet_text(row.provider_id), row.address, row.port_http, row.port_socks,
             _spreadsheet_text(row.username), _spreadsheet_text(row.country),
             _spreadsheet_text(row.status), _spreadsheet_text(row.order_id),
-            row.expires_on,
+            row.expires_on, *((supplier(row.profile_id),) if include_vendor else ()),
         ))
 
 
 def _txt(handle: TextIO, rows: list[Proxy]) -> None:
     for row in rows:
-        address = ip_address(row.address)
-        host = f"[{address}]" if address.version == 6 else str(address)
+        if supplier(row.profile_id) == "Proxy-Cheap":
+            host = row.address
+        else:
+            address = ip_address(row.address)
+            host = f"[{address}]" if address.version == 6 else str(address)
         for protocol, port in (("http", row.port_http), ("socks5", row.port_socks)):
             if port is not None:
                 handle.write(f"{protocol}://{host}:{port}\n")

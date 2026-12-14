@@ -151,7 +151,7 @@ def test_panel_traffic_order_keeps_relay_last_and_does_not_accumulate_after_rese
     panel.display(rows(100), 1)
     panel.sort_by(DATA_COLUMN)
     assert [row.name for row in panel.visible_rows] == ["ISP-1", "ISP-2", "中转VPS"]
-    assert panel.table.item(2, DATA_COLUMN).text() == "1.95 KiB"
+    assert panel.table.item(2, DATA_COLUMN).text() == "1.95 KB"
     panel.display(rows(0), 6)
     assert [row.name for row in panel.visible_rows] == ["ISP-2", "ISP-1", "中转VPS"]
     assert panel.table.item(1, DATA_COLUMN).text() == "0 B"

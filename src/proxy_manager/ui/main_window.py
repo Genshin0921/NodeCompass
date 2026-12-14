@@ -7,11 +7,14 @@ from win32gui import RegisterWindowMessage
 
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QFileDialog, QMainWindow, QMenu, QMessageBox, QSystemTrayIcon, QTabWidget
+from PySide6.QtWidgets import QInputDialog, QFileDialog, QMainWindow, QMenu, QMessageBox, QSystemTrayIcon, QTabWidget
 
 from proxy_manager.branding import APP_NAME
 from proxy_manager.provider.errors import ProviderError
 from proxy_manager.security.credentials import CredentialError, CredentialStore
+from proxy_manager.services.cheap_checkout import CheapCheckout
+from proxy_manager.ui.cheap_purchase_dialog import CheapPurchaseDialog
+from proxy_manager.ui.pages.provider_settings import MESSAGES as CHEAP_MESSAGES
 from proxy_manager.services.export import ExportService
 from proxy_manager.services.geoip import GeoIP
 from proxy_manager.services.isp_checkout import ISPCheckout
@@ -26,6 +29,7 @@ from proxy_manager.ui.pages.geo_settings import GeoSettings
 from proxy_manager.ui.pages.general_settings import GeneralSettings
 from proxy_manager.ui.pages.overview import OverviewPage
 from proxy_manager.ui.pages.settings import SettingsPage
+from proxy_manager.ui.pages.provider_settings import ProviderSettings, ProxyCheapSettings
 from proxy_manager.ui.pages.proxies import ProxiesPage
 from proxy_manager.ui.panel_monitor import PanelMonitor
 from proxy_manager.ui.vps_panel import VpsPanel
@@ -53,6 +57,13 @@ SYNC_ERRORS = {
 
 
 def sync_error_label(reason: str | None) -> str:
+    if reason and reason.startswith("cheap_"):
+        code = reason.removeprefix("cheap_")
+        return "Proxy-Cheap · " + CHEAP_MESSAGES.get(code, {
+            "empty_list": "未返回静态住宅代理，已保留旧列表",
+            "duplicate_proxy_id": "代理 ID 重复",
+            "order_rejected": "请求未获批准，请检查权限",
+        }.get(code, "响应格式无法确认"))
     if reason and reason.startswith("http_error_"):
         return f"Proxy-Seller 返回 HTTP {reason.removeprefix('http_error_')}"
     return SYNC_ERRORS.get(reason, "本地操作失败")
@@ -104,13 +115,22 @@ class MainWindow(QMainWindow):
         )
         self.geo_settings = GeoSettings(self.geo)
         self.general_settings = GeneralSettings(directory, startup)
+        self.general_settings.add_geo(self.geo_settings)
+        self.proxy_cheap = ProxyCheapSettings(self.start_job)
+        self.proxy_cheap.check_finished.connect(self.statusBar().showMessage)
+        self.cheap_keys = None
+        self.load_cheap_keys()
+        self.proxy_cheap.credentials_changed.connect(self.cheap_changed)
+        self.vps_connections = ProviderSettings({"搬瓦工": self.vps.settings})
+        self.isp_connections = ProviderSettings(
+            {"Proxy-Seller": self.isp_settings, "Proxy-Cheap": self.proxy_cheap}, default="Proxy-Seller")
+        self.card_connections = ProviderSettings({"KripiCard": self.kripicard.settings})
         self.settings = QTabWidget()
-        self.settings.addTab(self.vps.settings, "VPS 连接")
-        self.settings.addTab(self.isp_settings, "Proxyseller 连接")
-        self.settings.addTab(self.panel.settings, "3X-UI 面板连接")
-        self.settings.addTab(self.kripicard.settings, "KripiCard 连接")
-        self.settings.addTab(self.geo_settings, "IP 归属地")
         self.settings.addTab(self.general_settings, "常规")
+        self.settings.addTab(self.vps_connections, "VPS 连接")
+        self.settings.addTab(self.isp_connections, "ISP 代理连接")
+        self.settings.addTab(self.panel.settings, "3X-UI 面板连接")
+        self.settings.addTab(self.card_connections, "虚拟卡连接")
         self.geo_settings.changed.connect(self.refresh_geo)
         self.dashboard = Dashboard()
         self.workspace = Workspace((("总览", self.dashboard), ("Proxyseller", self.proxies), ("3X-UI", self.panel),
@@ -129,6 +149,7 @@ class MainWindow(QMainWindow):
         self.isp_settings.save_requested.connect(self.save_key)
         self.isp_settings.delete_requested.connect(self.delete_key)
         self.setCentralWidget(self.workspace)
+        self.proxies.vendor.currentIndexChanged.connect(self.update_buttons)
         self.proxies.sync_requested.connect(self.start_sync)
         self.proxies.purchase_requested.connect(self.open_isp_purchase)
         self.proxies.cancel_requested.connect(self.cancel_sync)
@@ -140,6 +161,10 @@ class MainWindow(QMainWindow):
         self.update_buttons()
 
     def open_settings(self, page) -> None:
+        for group in (self.vps_connections, self.isp_connections, self.card_connections):
+            if group.select_page(page):
+                page = group
+                break
         self.settings.setCurrentWidget(page)
         self.tabs.setCurrentWidget(self.settings)
 
@@ -148,7 +173,7 @@ class MainWindow(QMainWindow):
         self.panel.inventory.refresh_on_startup()
         self.vps.refresh_on_startup()
         self.startup_cards_pending = True
-        self.start_sync()
+        self.start_sync("all")
         self.load_startup_cards()
 
     def load_startup_cards(self) -> None:
@@ -164,8 +189,23 @@ class MainWindow(QMainWindow):
         self.panel.inventory.repaint_geo()
 
     def panel_proxy_choices(self):
-        profile_id = self.profile_id
-        return self.repository.list_proxies(profile_id) if profile_id else ()
+        return list(self.proxies.all_rows)
+
+    def load_cheap_keys(self):
+        try:
+            self.cheap_keys = self.proxy_cheap.store.load()
+        except CredentialError:
+            self.cheap_keys = None
+            self.statusBar().showMessage("无法读取 Proxy-Cheap 凭证，请在设置中重新保存。")
+
+    def cheap_changed(self):
+        self.load_cheap_keys()
+        self.reload()
+        self.update_buttons()
+
+    def accounts(self, vendor=""):
+        accounts = {"Proxy-Seller": self.credential, "Proxy-Cheap": self.cheap_keys}
+        return {name: keys for name, keys in accounts.items() if keys and (not vendor or name == vendor)}
 
     def geo_ssh_context(self):
         profile = self.vps.repo.active()
@@ -182,14 +222,16 @@ class MainWindow(QMainWindow):
         return self.credential.profile_id if self.credential else None
 
     def reload(self) -> None:
-        self.proxies.reload(self.profile_id)
+        self.proxies.reload(self.profile_id, self.cheap_keys.profile_id if self.cheap_keys else None)
         self.refresh_history()
 
     def refresh_history(self) -> None:
-        profile_id = self.profile_id
-        runs = self.repository.sync_history(profile_id) if profile_id else []
-        latest_success = self.repository.latest_success(profile_id) if profile_id else None
-        self.overview.refresh(self.credential is not None, self.proxies.all_rows, runs, latest_success)
+        profiles = [account.profile_id for account in self.accounts().values()]
+        runs = [run for profile in profiles for run in self.repository.sync_history(profile)]
+        runs.sort(key=lambda run: run.id, reverse=True)
+        successes = [self.repository.latest_success(profile) for profile in profiles]
+        latest_success = max(filter(None, successes), key=lambda run: run.id, default=None)
+        self.overview.refresh(bool(profiles), self.proxies.all_rows, runs, latest_success)
         self.history.refresh(runs, self.repository.operations(), sync_error_label)
 
     def save_key(self) -> None:
@@ -209,7 +251,7 @@ class MainWindow(QMainWindow):
             return
         self.key_read_failed = False
         self.isp_settings.key_input.clear()
-        self.record_key_action("key_save", "success", "API Key 已保存。请在 Proxyseller 页开始同步。")
+        self.record_key_action("key_save", "success", "API Key 已保存。请在 ISP 代理页开始同步。")
 
     def delete_key(self) -> None:
         if self.worker is not None or not self.confirm_key_action(
@@ -246,12 +288,30 @@ class MainWindow(QMainWindow):
     def update_buttons(self) -> None:
         busy = self.worker is not None
         has_key = self.credential is not None
-        self.proxies.set_busy(busy, has_key, self.cancel is not None)
+        self.proxies.set_busy(busy, bool(self.accounts(self.proxies.vendor.currentData())), self.cancel is not None)
         self.kripicard.set_busy(busy)
+        self.proxy_cheap.setEnabled(not busy)
         self.isp_settings.update_state(has_key, busy, self.key_read_failed)
 
     def open_isp_purchase(self) -> None:
-        if self.worker is not None or self.credential is None:
+        accounts = self.accounts(self.proxies.vendor.currentData())
+        if self.worker is not None or not accounts:
+            return
+        vendor = next(iter(accounts))
+        if len(accounts) > 1:
+            vendor, ok = QInputDialog.getItem(self, "购买 ISP 代理", "选择供应商", list(accounts), 0, False)
+            if not ok:
+                return
+        if vendor == "Proxy-Cheap":
+            checkout = CheapCheckout(self.data_path, self.cheap_keys)
+            dialog = CheapPurchaseDialog(self, checkout, self.start_job,
+                                         lambda outcome: self.audit_isp_purchase(outcome, "cheap_purchase"))
+            dialog.load()
+            if dialog.exec() == dialog.DialogCode.Accepted:
+                self.start_sync(vendor)
+                QMessageBox.information(self, "Proxy-Cheap 订单已提交",
+                                        f"订单 {dialog.order_id}。已启动同步，若仍在分配请稍后再次同步。")
+            dialog.deleteLater()
             return
         checkout = ISPCheckout(self.data_path, self.credential)
         dialog = ISPPurchaseDialog(self, checkout, self.start_job, self.audit_isp_purchase)
@@ -259,22 +319,35 @@ class MainWindow(QMainWindow):
         result = dialog.exec()
         dialog.deleteLater()
         if result == ISPPurchaseDialog.DialogCode.Accepted:
-            self.start_sync()
+            self.start_sync("Proxy-Seller")
 
-    def audit_isp_purchase(self, outcome) -> None:
+    def audit_isp_purchase(self, outcome, action="isp_purchase") -> None:
         try:
-            self.repository.log_operation("isp_purchase", outcome)
+            self.repository.log_operation(action, outcome)
             self.refresh_history()
         except Exception:
             self.statusBar().showMessage("无法更新本地购买操作日志。")
 
-    def start_sync(self) -> None:
-        credential = self.credential
-        if credential is None or self.worker is not None:
+    def start_sync(self, vendor=None) -> None:
+        accounts = self.accounts("" if vendor == "all" else vendor or self.proxies.vendor.currentData())
+        if not accounts or self.worker is not None:
             return
         cancel = Event()
         self.cancel = cancel
-        self.start_job(lambda: self.sync.run(credential, cancel), self.sync_finished, "正在同步 Proxyseller…")
+
+        def work():
+            results = {}
+            for name, credential in accounts.items():
+                if cancel.is_set():
+                    results[name] = SyncResult("cancelled")
+                    continue
+                try:
+                    results[name] = self.sync.run(credential, cancel)
+                except Exception:
+                    results[name] = SyncResult("failed", reason="local_error")
+            return results
+
+        self.start_job(work, self.sync_finished, "正在同步 " + "、".join(accounts) + "…")
 
     def cancel_sync(self) -> None:
         if self.cancel is not None:
@@ -282,15 +355,20 @@ class MainWindow(QMainWindow):
             self.proxies.cancel_button.setEnabled(False)
             self.statusBar().showMessage("正在取消同步…")
 
-    def sync_finished(self, result: SyncResult) -> None:
+    def sync_finished(self, results) -> None:
         self.reload()
+        self.statusBar().showMessage("    ".join(
+            f"{name} · {self.sync_message(result)}" for name, result in results.items()))
+
+    @staticmethod
+    def sync_message(result: SyncResult):
         if result.outcome == "success":
             message = f"同步完成，共 {result.count} 条"
         elif result.outcome == "cancelled":
             message = "同步已取消，已保留上次数据。"
         else:
             message = f"同步失败，已保留上次数据。{sync_error_label(result.reason)}"
-        self.statusBar().showMessage(message)
+        return message
 
     def start_export(self) -> None:
         rows = list(self.proxies.model.rows)

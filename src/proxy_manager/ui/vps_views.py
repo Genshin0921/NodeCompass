@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, Q
 from proxy_manager.monitoring.ssh_client import Endpoint
 from proxy_manager.provider.kiwivm_client import KiwiVMEndpoint
 from .cards import card, display_gb, text_label
+from .speed_chart import SpeedChart
 from .vps_charts import TrafficChart
 
 
@@ -104,7 +105,7 @@ class OverviewView(Readings):
         self.outer.insertLayout(0, cards)
         network, network_layout = card("网卡实时带宽", "SSH · 过去 1 小时")
         self.rate = text_label("RX — Mbps    TX — Mbps", "reading")
-        self.chart = TrafficChart("VPS 网卡 · Mbps", colors=("#2166d9", "#00859d"), grid=True)
+        self.chart = SpeedChart("VPS 网卡 · Mbps", legend=("接收 RX", "发送 TX"))
         self.chart.setMinimumHeight(170)
         network_layout.addWidget(self.rate)
         network_layout.addWidget(self.chart, 1)
@@ -225,7 +226,7 @@ class BandwidthView(Readings):
         bar.addWidget(self.range)
         bar.addWidget(self.interface)
         self.outer.addLayout(bar)
-        self.chart = TrafficChart("SSH 本地采样 · Mbps")
+        self.chart = SpeedChart("SSH 本地采样 · Mbps", legend=("接收 RX", "发送 TX"))
         self.outer.addWidget(self.chart, 1)
 
     def show_data(self, points, last, status, totals):

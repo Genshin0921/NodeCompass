@@ -43,6 +43,10 @@ class SettingsPage(QWidget):
             lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory)))
         )
 
+    def hideEvent(self, event):
+        self.key_input.clear()
+        super().hideEvent(event)
+
     def update_state(self, has_key: bool, busy: bool, read_failed: bool) -> None:
         if read_failed:
             self.key_status.setText("无法读取 Windows 凭证")

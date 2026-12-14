@@ -55,7 +55,7 @@ class Fixture:
                 {"date": "2026-04-12 10:44:00", "type": "Authorize", "merchant": "Fixture Merchant",
                  "status": "failed", "amount": 2.18, "currency": "USD", "reason": "Insufficient funds",
                  "reason_code": "insufficient_funds"},
-                {"date": "2026-04-12 11:00:00", "type": "OTP", "merchant": OTP_MERCHANT,
+                {"date": "2026-04-12T18:00:00.000Z", "type": "OTP", "merchant": OTP_MERCHANT,
                  "status": "success", "amount": 0, "currency": "USD", "reason": "333777",
                  "reason_code": "333777"},
             ]}}
@@ -153,6 +153,9 @@ def test_page_shows_complete_card_face_and_clears_when_hidden(qtbot):
     assert page.card_number.text().replace(" ", "") == NUMBER and page.cvv.text() == CVV
     assert page.brand.text() == "Visa" and page.card_id.text() == CARD_ID
     assert page.table.rowCount() == 2 and "部分记录" in page.transaction_status.text()
+    assert "北京时间" in page.table.horizontalHeaderItem(0).text()
+    assert page.table.item(0, 0).text() == "2026-04-12 18:44:00"
+    assert page.table.item(1, 0).text() == "2026-04-13 02:00:00"
     assert page.table.item(0, 5).text() == "余额不足"
     assert "Insufficient funds" in page.table.item(0, 5).toolTip()
     assert page.table.item(0, 2).text() == "Fixture Merchant"

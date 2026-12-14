@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QGroupBox, QLabel, QVBoxLayout, QWidget
 
 
 class GeneralSettings(QWidget):
@@ -33,6 +33,11 @@ class GeneralSettings(QWidget):
         self.auto_start.clicked.connect(self.save_startup)
         self.close_choice.currentIndexChanged.connect(self.save_close_choice)
         self.refresh_startup()
+
+    def add_geo(self, page):
+        group = QGroupBox("IP 归属地")
+        QVBoxLayout(group).addWidget(page)
+        self.layout().insertWidget(1, group)
 
     @property
     def close_behavior(self):

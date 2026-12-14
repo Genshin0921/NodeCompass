@@ -5,11 +5,13 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
+from proxy_manager.provider.proxy_cheap import supplier
 from proxy_manager.storage.models import Operation, SyncRun
 from proxy_manager.ui.pages.overview import OUTCOME_LABELS
 
 ACTION_LABELS = {
-    "sync": "同步 Proxyseller", "export": "导出 Proxyseller 代理",
+    "sync": "同步 Proxyseller", "export": "导出 ISP 代理",
+    "cheap_sync": "同步 Proxy-Cheap", "cheap_purchase": "购买 Proxy-Cheap ISP 代理",
     "key_save": "保存 API Key", "key_delete": "移除 API Key",
     "annotation_edit": "编辑地区或标签",
     "isp_purchase": "购买 Proxyseller ISP 代理",
@@ -41,7 +43,7 @@ def _fill(table: QTableWidget, records) -> None:
 class HistoryPage(QWidget):
     def __init__(self):
         super().__init__()
-        self.sync_table = _table(("开始（UTC）", "结束（UTC）", "结果", "代理数", "失败原因"))
+        self.sync_table = _table(("开始（UTC）", "结束（UTC）", "结果", "代理数", "失败原因", "供应商"))
         self.operation_table = _table(("时间（UTC）", "操作", "结果"))
         tabs = QTabWidget()
         tabs.addTab(self.sync_table, "同步历史")
@@ -56,7 +58,7 @@ class HistoryPage(QWidget):
             (
                 _time(run.started_at), _time(run.finished_at),
                 OUTCOME_LABELS.get(run.outcome, "—"), run.count if run.count is not None else "—",
-                error_label(run.reason) if run.reason else "—",
+                error_label(run.reason) if run.reason else "—", supplier(run.profile_id),
             ) for run in runs
         ])
         _fill(self.operation_table, [

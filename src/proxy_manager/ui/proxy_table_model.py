@@ -3,13 +3,14 @@ from collections.abc import Callable
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from sqlalchemy.exc import SQLAlchemyError
 
+from proxy_manager.provider.proxy_cheap import supplier
 from proxy_manager.display_labels import status_label
 from proxy_manager.services.geoip import IP2_OFFLINE, normalize_ip, proxy_location_fields
 from proxy_manager.storage.models import Proxy, ProxyAnnotation
 
 HEADERS = (
     "IP 地址", "标签", "国家", "州/省", "城市", "状态",
-    "到期日", "本期已用流量",
+    "到期日", "本期已用流量", "供应商",
 )
 EXPIRY_COLUMN = HEADERS.index("到期日")
 TAG_COLUMN = HEADERS.index("标签")
@@ -30,11 +31,14 @@ class ProxyTableModel(QAbstractTableModel):
         self.notify = notify
         self.geo = geo
         self.panel_links = {}
+        self.seller_addresses = set()
 
     def labels(self, row):
         return proxy_location_fields(row, self.geo)
 
     def panel_link(self, row):
+        if supplier(row.profile_id) == "Proxy-Cheap" and row.address in self.seller_addresses:
+            return None
         return self.panel_links.get(str(normalize_ip(row.address)))
 
     def tag_for(self, row):
@@ -105,7 +109,7 @@ class ProxyTableModel(QAbstractTableModel):
         fields = (
             row.address, link.tag if link else row.tag or "—", country, province, city,
             status_label(row.status), row.expires_on.isoformat() if row.expires_on else None,
-            link.usage if link else "—",
+            link.usage if link else "—", supplier(row.profile_id),
         )
         value = fields[column]
         return str(value) if value not in (None, "") else "—"

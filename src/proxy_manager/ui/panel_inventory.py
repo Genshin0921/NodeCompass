@@ -102,7 +102,7 @@ def provision_message(result):
 def _bytes(value):
     if value is None:
         return "—"
-    for unit, size in (("TiB", 2**40), ("GB", BYTES_PER_DISPLAY_GB), ("MiB", 2**20), ("KiB", 2**10)):
+    for unit, size in (("TiB", 2**40), ("GB", BYTES_PER_DISPLAY_GB), ("MB", 2**20), ("KB", 2**10)):
         if value >= size:
             return f"{value / size:,.2f} {unit}"
     return f"{value:,} B"

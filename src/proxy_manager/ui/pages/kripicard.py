@@ -237,13 +237,13 @@ class KripiCardPage(QWidget):
         self.refresh_transactions.clicked.connect(self.load_transactions)
         self.table = QTableWidget(0, 6)
         self.transaction_scroll = SmoothWheelScroll(self.table)
-        self.table.setHorizontalHeaderLabels(("时间", "类型", "商户", "金额", "状态", "原因"))
+        self.table.setHorizontalHeaderLabels(("时间（北京时间）", "类型", "商户", "金额", "状态", "原因"))
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.verticalHeader().hide()
-        for column, width in enumerate((150, 65, 185, 90, 64)):
+        for column, width in enumerate((174, 65, 185, 90, 64)):
             self.table.setColumnWidth(column, width)
         detail_layout = QVBoxLayout(self.detail)
         detail_layout.addWidget(face)
@@ -506,7 +506,9 @@ class KripiCardPage(QWidget):
         for i, row in enumerate(history.rows):
             amount = f"{row.amount:f} {row.currency}".strip() if row.amount is not None else "—"
             reason = _transaction_reason(row.reason, row.reason_code)
-            for j, value in enumerate((row.date, TRANSACTION_TYPES.get(row.kind.casefold(), row.kind),
+            stamp = parse_time(row.date)
+            local_date = stamp.strftime("%Y-%m-%d %H:%M:%S") if stamp else "—"
+            for j, value in enumerate((local_date, TRANSACTION_TYPES.get(row.kind.casefold(), row.kind),
                                        row.merchant, amount, TRANSACTION_STATUS.get(row.status, row.status),
                                        reason)):
                 item = QTableWidgetItem(value or "—")

@@ -32,7 +32,7 @@ def test_both_pages_share_location_and_usage_without_guessing_ambiguous_ip(qtbot
                                     99: Finding("default_direct")}, users)
     panel.repaint_geo()
     assert isp.model.index(0, TAG_COLUMN).data() == "ISP-11"
-    assert isp.model.index(0, USAGE_COLUMN).data() == panel.table.item(0, DATA_COLUMN).text() == "1.12 KiB"
+    assert isp.model.index(0, USAGE_COLUMN).data() == panel.table.item(0, DATA_COLUMN).text() == "1.12 KB"
     assert [isp.model.index(0, i).data() for i in (2, 3, 4)] == ["美国", "弗吉尼亚州", "阿什本"]
     assert [panel.table.item(0, i).text() for i in (1, 2, CITY_COLUMN)] == ["美国", "弗吉尼亚州", "阿什本"]
     assert panel.table.item(2, CITY_COLUMN).text() == "默认直连"
@@ -59,8 +59,8 @@ def test_natural_tag_and_numeric_usage_sorts_put_unknown_last(qtbot):
     qtbot.addWidget(page)
     page.reload("profile")
     page.update_panel_links({
-        "8.8.8.8": PanelProxyLink("ISP-10", "ISP-10", "1.00 MiB", "", 1048576),
-        "9.9.9.9": PanelProxyLink("ISP-2", "ISP-2", "900.00 KiB", "", 921600),
+        "8.8.8.8": PanelProxyLink("ISP-10", "ISP-10", "1.00 MB", "", 1048576),
+        "9.9.9.9": PanelProxyLink("ISP-2", "ISP-2", "900.00 KB", "", 921600),
     })
     ids = lambda: [row.provider_id for row in page.model.rows]
     assert ids() == ["two", "ten", "unmatched"]

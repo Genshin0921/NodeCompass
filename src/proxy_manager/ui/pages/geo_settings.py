@@ -27,7 +27,7 @@ class GeoSettings(QWidget):
         attribution.setOpenExternalLinks(True)
         attribution.setWordWrap(True)
         explanation = QLabel(
-            "Proxyseller 与 3X-UI 只使用本地库。3X-UI 根据已核实的配置代理地址查地区，"
+            "ISP 代理与 3X-UI 只使用本地库。3X-UI 根据已核实的配置代理地址查地区，"
             "不会通过代理发送检测流量。")
         explanation.setWordWrap(True)
         self.select = QPushButton("从本地导入新版 IP2Location LITE DB3 (.BIN)…")

@@ -1,6 +1,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLabel
 
+from proxy_manager.provider.proxy_cheap import supplier
 from proxy_manager.display_labels import status_label
 from proxy_manager.services.geoip import proxy_location_fields
 from proxy_manager.storage.models import Proxy
@@ -9,7 +10,7 @@ from proxy_manager.storage.models import Proxy
 class ProxyDetailsDialog(QDialog):
     def __init__(self, row: Proxy, parent=None, *, geo=None):
         super().__init__(parent)
-        self.setWindowTitle("Proxyseller 代理详情")
+        self.setWindowTitle(f"{supplier(row.profile_id)} 代理详情")
         layout = QFormLayout(self)
         country, province, city = proxy_location_fields(row, geo)
         for label, value in (
