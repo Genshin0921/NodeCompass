@@ -6,8 +6,8 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 
-RING_REMAINING = "#2166d9"
-RING_USED = "#909baa"
+RING_REMAINING = "#e0edff"
+RING_USED = "#1079fc"
 RING_UNKNOWN = "#e2e7ee"
 SERIES_STYLES = (Qt.PenStyle.SolidLine, Qt.PenStyle.DashLine)
 
@@ -16,34 +16,43 @@ class UsageRing(QWidget):
     def __init__(self):
         super().__init__()
         self.usage = None
-        self.setFixedHeight(128)
+        self.setMinimumHeight(128)
+        self.setMaximumHeight(210)
         self.setMinimumWidth(128)
 
     def show_usage(self, usage):
         self.usage = usage
-        text = (f"灰色：已用 {usage:.1f}% · 蓝色：剩余 {max(0, 100 - usage):.1f}%"
+        text = (f"蓝色：已用 {usage:.1f}% · 浅色：剩余 {max(0, 100 - usage):.1f}%"
                 if usage is not None else "暂无使用比例")
         self.setAccessibleName(text)
         self.setToolTip(text)
         self.update()
 
     def paintEvent(self, event):
-        size = min(self.width(), self.height()) - 22
+        diameter = min(self.width(), self.height())
+        size = diameter - (40 if diameter >= 160 else 22)
         ring = QRectF((self.width() - size) / 2, (self.height() - size) / 2, size, size)
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            if diameter >= 160:
+                painter.save()
+                painter.translate(ring.center())
+                painter.setPen(QPen(QColor("#95b3da"), 1))
+                for i in range(60):
+                    painter.drawLine(0, int(size/2)+10, 0, int(size/2)+(17 if i % 5 == 0 else 13))
+                    painter.rotate(6)
+                painter.restore()
             painter.setPen(QPen(QColor(RING_UNKNOWN if self.usage is None else RING_REMAINING), 13))
             painter.drawEllipse(ring)
             if self.usage is not None:
-                painter.setPen(QPen(QColor(RING_USED), 13))
+                painter.setPen(QPen(QColor(RING_USED), 13, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 painter.drawArc(ring, 90 * 16, -round(min(100, max(0, self.usage)) / 100 * 360 * 16))
             font = painter.font()
-            font.setBold(True)
-            font.setPointSize(13)
+            font.setPixelSize(int(size / 5.6))
             painter.setFont(font)
-            painter.setPen(QColor("#164580"))
+            painter.setPen(QColor("#17263b"))
             painter.drawText(ring, Qt.AlignmentFlag.AlignCenter,
-                             f"已用\n{self.usage:.1f}%" if self.usage is not None else "—")
+                             f"{self.usage:.1f}%" if self.usage is not None else "—")
 
 
 def series_segments(points, direction: str, gap_seconds: float | None):

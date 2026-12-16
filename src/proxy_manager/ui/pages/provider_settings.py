@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (
     QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from ..glass import symbol
 from proxy_manager.provider.proxy_cheap import ProxyCheapKeys, check_connection
 from proxy_manager.security.credentials import CredentialError
 from proxy_manager.security.proxy_cheap import ProxyCheapStore
@@ -24,9 +25,20 @@ class ProviderSettings(QWidget):
             self.stack.addWidget(page)
         row = QHBoxLayout()
         row.addWidget(QLabel("厂商"))
-        row.addWidget(self.selector)
-        row.addStretch()
+        row.addSpacing(32)
+        row.addWidget(self.selector, 1)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 18, 24, 10)
+        layout.setSpacing(14)
+        if "Proxy-Cheap" in providers:
+            heading = QHBoxLayout()
+            heading.addStretch()
+            heading.addWidget(symbol("VPS", 26))
+            title = QLabel("ISP 代理连接")
+            title.setProperty("role", "sectionTitle")
+            heading.addWidget(title)
+            heading.addStretch()
+            layout.addLayout(heading)
         layout.addLayout(row)
         layout.addWidget(self.stack, 1)
         self.selector.currentIndexChanged.connect(self.stack.setCurrentIndex)
@@ -70,21 +82,24 @@ class ProxyCheapSettings(QWidget):
         self.check_button = QPushButton("测试连接")
         self.remove_button = QPushButton("移除凭证")
         form = QFormLayout()
-        form.addRow("凭证状态", self.state)
+        form.setSpacing(16)
         for title, field in (("API Key", self.key), ("API Secret", self.secret)):
             field.setEchoMode(QLineEdit.EchoMode.Password)
             field.textChanged.connect(self.status.clear)
             form.addRow(title, field)
         buttons = QHBoxLayout()
-        for button in (self.save_button, self.check_button, self.remove_button):
-            buttons.addWidget(button)
+        form.addRow("凭证状态", self.state)
         buttons.addStretch()
+        for button in (self.remove_button, self.check_button, self.save_button):
+            buttons.addWidget(button)
         layout = QVBoxLayout(self)
+        layout.setSpacing(22)
+        layout.addStretch()
         layout.addLayout(form)
-        layout.addLayout(buttons)
         hint = QLabel("测试连接只读取余额。保存后可在 ISP 代理页面同步或购买 Proxy-Cheap 静态住宅代理。")
         hint.setWordWrap(True)
         layout.addWidget(hint)
+        layout.addLayout(buttons)
         layout.addWidget(self.status)
         layout.addStretch()
         self.save_button.clicked.connect(self.save)

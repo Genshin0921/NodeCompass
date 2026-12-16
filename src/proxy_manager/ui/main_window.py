@@ -7,7 +7,8 @@ from win32gui import RegisterWindowMessage
 
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QInputDialog, QFileDialog, QMainWindow, QMenu, QMessageBox, QSystemTrayIcon, QTabWidget
+from .sheets import select_supplier
+from PySide6.QtWidgets import QFileDialog, QMainWindow, QMenu, QMessageBox, QSystemTrayIcon, QTabWidget
 
 from proxy_manager.branding import APP_NAME
 from proxy_manager.provider.errors import ProviderError
@@ -133,11 +134,13 @@ class MainWindow(QMainWindow):
         self.settings.addTab(self.card_connections, "虚拟卡连接")
         self.geo_settings.changed.connect(self.refresh_geo)
         self.dashboard = Dashboard()
-        self.workspace = Workspace((("总览", self.dashboard), ("Proxyseller", self.proxies), ("3X-UI", self.panel),
+        self.workspace = Workspace((("总览", self.dashboard), ("ISP代理", self.proxies), ("3X-UI", self.panel),
                                     ("搬瓦工VPS", self.vps), ("KripiCard", self.kripicard),
                                     ("历史记录", self.history), ("系统设置", self.settings)),
-                                   navigation_labels={"Proxyseller": "ISP代理", "搬瓦工VPS": "VPS", "KripiCard": "虚拟卡"})
+                                   navigation_labels={"搬瓦工VPS": "VPS", "KripiCard": "虚拟卡"})
         self.tabs = self.workspace.stack
+        self.workspace.header.addWidget(self.dashboard.system_stamp)
+        self.tabs.currentChanged.connect(self.update_stamp_visibility)
         self.tabs.currentChanged.connect(
             lambda index: self.panel.inventory.set_linked_active(self.tabs.widget(index) is self.proxies))
         self.panel.inventory.proxy_links_changed.connect(self.proxies.update_panel_links)
@@ -211,8 +214,13 @@ class MainWindow(QMainWindow):
         profile = self.vps.repo.active()
         return profile, self.vps.repo.trusted(profile.endpoint) if profile.endpoint else None
 
+    def update_stamp_visibility(self) -> None:
+        self.dashboard.system_stamp.setVisible(self.tabs.currentWidget() is self.dashboard
+                                               and self.panel.stamp is not None)
+
     def refresh_panel(self) -> None:
         self.dashboard.show_panel(self.panel)
+        self.update_stamp_visibility()
         status = self.panel.status
         self.vps.show_panel_versions(status.panel_version if status else None,
                                      status.xray_version if status else None)
@@ -299,7 +307,7 @@ class MainWindow(QMainWindow):
             return
         vendor = next(iter(accounts))
         if len(accounts) > 1:
-            vendor, ok = QInputDialog.getItem(self, "购买 ISP 代理", "选择供应商", list(accounts), 0, False)
+            vendor, ok = select_supplier(self, accounts)
             if not ok:
                 return
         if vendor == "Proxy-Cheap":

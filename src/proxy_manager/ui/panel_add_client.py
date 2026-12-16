@@ -1,5 +1,6 @@
+from .sheets import GlassDialog
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QSpinBox, QVBoxLayout,
+    QComboBox, QDialogButtonBox, QFormLayout, QLineEdit, QSpinBox,
 )
 
 from proxy_manager.provider.proxy_cheap import supplier
@@ -9,13 +10,13 @@ from proxy_manager.provider.panel_provision import XTLS_VISION, ClientDraft, Pro
 from .vps_views import plain
 
 
-class AddPanelClientDialog(QDialog):
+class AddPanelClientDialog(GlassDialog):
     def __init__(self, parent, inbounds, proxies):
-        super().__init__(parent)
-        self.setWindowTitle("添加客户端、出站和路由")
-        layout = QVBoxLayout(self)
+        super().__init__(parent, "添加客户端、出站和路由", "添加")
+        layout = self.body
         hint = plain("确认后将在当前面板保存 Xray 配置并创建客户端。应用配置时，Xray 可能短暂重载或重启。")
         hint.setWordWrap(True)
+        hint.setProperty("role", "notice")
         layout.addWidget(hint)
         form = QFormLayout()
         layout.addLayout(form)
@@ -73,7 +74,7 @@ class AddPanelClientDialog(QDialog):
         self.submit.setText("确认写入面板")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        self.footer.addWidget(buttons)
         self.form = form
         self.source.currentIndexChanged.connect(self.change_source)
         self.saved_proxy.currentIndexChanged.connect(self.select_proxy)
@@ -81,6 +82,7 @@ class AddPanelClientDialog(QDialog):
         self.inbound.currentIndexChanged.connect(self.update_flow)
         self.update_flow()
         self.update_proxy()
+        self.finish_design(self.submit)
 
     def update_flow(self):
         inbound = self.inbound.currentData()

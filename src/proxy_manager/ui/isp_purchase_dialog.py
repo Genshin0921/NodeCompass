@@ -1,7 +1,8 @@
 from PySide6.QtCore import Qt
+from .sheets import GlassDialog
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit, QMessageBox,
-    QPushButton, QSpinBox, QVBoxLayout,
+    QComboBox, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit, QMessageBox,
+    QPushButton, QSpinBox,
 )
 
 from proxy_manager.display_labels import purchase_country_label, rental_period_label
@@ -42,10 +43,9 @@ def _amount(value, currency):
     return f"{value:f} {currency}"
 
 
-class ISPPurchaseDialog(QDialog):
+class ISPPurchaseDialog(GlassDialog):
     def __init__(self, parent, checkout, start_job, audit):
-        super().__init__(parent)
-        self.setWindowTitle("购买 Proxyseller ISP 代理")
+        super().__init__(parent, "购买 Proxyseller ISP 代理", "购买", 490)
         self.checkout, self.start_job, self.audit = checkout, start_job, audit
         self.pending = checkout.pending.exists()
         self.busy = False
@@ -86,20 +86,22 @@ class ISPPurchaseDialog(QDialog):
         self.close_button.setText("关闭")
         buttons.rejected.connect(self.reject)
         actions = QHBoxLayout()
-        for button in (self.check, self.buy, self.resolve, self.sync):
+        for button in (self.check, self.buy):
             actions.addWidget(button)
         actions.addStretch()
-        layout = QVBoxLayout(self)
+        layout = self.body
         self.last_order_note = plain()
         self.last_order_note.setWordWrap(True)
         self.last_order_note.hide()
         layout.addWidget(self.last_order_note)
         layout.addLayout(form)
+        self.quote_label.setProperty("role", "reading")
         layout.addWidget(self.quote_label)
         layout.addWidget(self.status)
-        layout.addLayout(actions)
-        layout.addWidget(buttons)
-        self.resize(550, self.sizeHint().height())
+        self.footer.addWidget(self.resolve)
+        self.footer.addWidget(self.sync)
+        self.footer.addLayout(actions)
+        actions.addWidget(buttons)
 
         self.check.clicked.connect(self.load_quote)
         self.apply_coupon.clicked.connect(self.load_coupon)
@@ -112,6 +114,7 @@ class ISPPurchaseDialog(QDialog):
         self.target.currentTextChanged.connect(self.invalidate_quote)
         self.coupon.textChanged.connect(self.invalidate_quote)
         self.update_buttons()
+        self.finish_design(self.buy)
 
     def load(self):
         if self.pending:

@@ -83,7 +83,7 @@ def test_sidebar_dashboard_keeps_panel_and_vps_sources_separate(qtbot, database,
         "总览", "ISP代理", "3X-UI", "VPS", "虚拟卡", "历史记录", "系统设置",
     ]
     assert buttons.checkedId() == 0
-    for index, title in ((1, "Proxyseller"), (3, "搬瓦工VPS"), (4, "KripiCard")):
+    for index, title in ((1, "ISP代理"), (3, "搬瓦工VPS"), (4, "KripiCard")):
         buttons.button(index).click()
         assert window.workspace.heading.text() == title
     buttons.button(0).click()

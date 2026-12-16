@@ -4,7 +4,7 @@ from decimal import Decimal
 from time import time
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QProgressBar, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from proxy_manager.monitoring.ssh_client import Endpoint
@@ -58,12 +58,21 @@ def show_usage(bar, usage):
 
 
 class Readings(QWidget):
-    def __init__(self, title, rows):
+    def __init__(self, title, rows, *, bandwidth=False):
         super().__init__()
         self.outer = QVBoxLayout(self)
+        self.labels = {}
+        if bandwidth:
+            strip = QWidget()
+            cells = QGridLayout(strip)
+            for i, key in enumerate(rows):
+                value = self.labels[key] = text_label("—", ("rx", "tx")[i] if i < 2 else "reading")
+                cells.addWidget(text_label(key, "muted"), 2*(i//4), i%4)
+                cells.addWidget(value, 2*(i//4)+1, i%4, 1, 2 if i == 6 else 1)
+            self.outer.addWidget(strip)
+            return
         group = QGroupBox(title)
         form = QFormLayout(group)
-        self.labels = {}
         for row in rows:
             self.labels[row] = plain("—")
             form.addRow(row, self.labels[row])
@@ -215,7 +224,7 @@ class KiwiView(Readings):
 class BandwidthView(Readings):
     def __init__(self):
         super().__init__("SSH · 实时带宽", ("VPS 接收 RX", "VPS 发送 TX", "采样间隔", "界面状态", "当前网卡",
-                                          "最近有效速率", "当前范围实采流量"))
+                                          "最近有效速率", "当前范围实采流量"), bandwidth=True)
         bar = QHBoxLayout()
         self.range = QComboBox()
         for title, hours in (("最近 1 小时", 1), ("最近 24 小时", 24), ("最近 7 天（分钟汇总）", 168)):

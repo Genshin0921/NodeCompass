@@ -56,7 +56,8 @@ class ProxiesPage(QWidget):
         )
         header = self.table.horizontalHeader()
         header.setStretchLastSection(False)
-        header.moveSection(self.model.columnCount() - 1, 2)
+        header.setMinimumSectionSize(82)
+        header.setDefaultSectionSize(94)
         header.setSectionResizeMode(USAGE_COLUMN, header.ResizeMode.Stretch)
         self.table.setColumnWidth(0, 140)
         self.table.setColumnWidth(self.model.columnCount() - 1, 126)
@@ -72,11 +73,14 @@ class ProxiesPage(QWidget):
             filters.addWidget(widget)
         self.actions = QHBoxLayout()
         for button in (
-            self.sync_button, self.purchase_button, self.cancel_button, self.detail_button,
+            self.sync_button, self.cancel_button, self.detail_button,
             self.export_button,
         ):
             self.actions.addWidget(button)
         self.actions.addStretch()
+        self.actions.addWidget(self.purchase_button)
+        self.setProperty("role", "surface")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         layout = QVBoxLayout(self)
         layout.addLayout(filters)
         layout.addLayout(self.actions)

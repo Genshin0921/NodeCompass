@@ -95,9 +95,15 @@ def test_subscription_action_follows_selection_after_refresh(qtbot, monkeypatch)
     assert table.item(1, 0).toolTip() == "ISP-2-27.01.08"
     assert inventory.subscription.isEnabled()
     table.setFocus()
+    # Native Windows delivers activation and keyboard focus in separate events.
+    qtbot.waitUntil(table.hasFocus)
     qtbot.keyClick(table, Qt.Key.Key_Return)
     qtbot.waitUntil(lambda: inventory.dialog is not None and inventory.job is None)
     fetch_qr.assert_called_once_with(inventory.credentials, "second")
+    qtbot.waitUntil(lambda: not inventory.dialog.reveal.isEnabled())
+    assert inventory.qr_image.isVisible() and not inventory.qr_image.pixmap().isNull()
+    assert inventory.qr_image.pixmap().deviceIndependentSize().width() >= inventory.dialog.width() * .85
+    assert inventory.dialog.scroll.horizontalScrollBar().maximum() == 0
     inventory.dialog.reject()
     table.setCurrentCell(0, CITY_COLUMN)
     inventory.subscription.click()

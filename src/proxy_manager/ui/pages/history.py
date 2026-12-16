@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from datetime import datetime
 
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -36,8 +37,14 @@ def _fill(table: QTableWidget, records) -> None:
     table.setRowCount(len(records))
     for row, values in enumerate(records):
         for column, value in enumerate(values):
-            table.setItem(row, column, QTableWidgetItem(str(value)))
+            item = QTableWidgetItem(str(value))
+            if column == 2 and value in ("成功", "失败"):
+                item.setForeground(QColor("#007440" if value == "成功" else "#b22b36"))
+                item.setBackground(QColor("#dcf8e9" if value == "成功" else "#ffe8e8"))
+            table.setItem(row, column, item)
     table.resizeColumnsToContents()
+    for column in range(table.columnCount() - 1):
+        table.setColumnWidth(column, table.columnWidth(column) + 24)
 
 
 class HistoryPage(QWidget):

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 from proxy_manager.provider.kiwivm_client import KiwiVMEndpoint
+from .glass import Trend, symbol
 from .cards import card, display_gb, text_label
 from .vps_charts import UsageRing
 from .speed_chart import SpeedChart
@@ -33,26 +34,48 @@ class Dashboard(QScrollArea):
         layout.setContentsMargins(2, 2, 8, 2)
         layout.setSpacing(14)
 
-        metrics = QHBoxLayout()
+        strip = QFrame()
+        strip.setProperty("role", "card")
+        metrics = QHBoxLayout(strip)
+        metrics.setContentsMargins(16, 10, 16, 10)
+        self.trends = {}
         metrics.setSpacing(12)
         self.metrics = {}
         for title, caption in (("CPU", "处理器使用率"), ("内存", "已用 / 总量"),
                                ("交换空间", "交换空间总量"), ("存储", "已用 / 总量")):
-            frame, stack = card(title)
+            if self.metrics:
+                line = QFrame()
+                line.setFixedWidth(1)
+                line.setStyleSheet("background:#dce7f5;max-width:1px;")
+                metrics.addWidget(line)
+            stack = QVBoxLayout()
+            stack.setSpacing(3)
+            heading = QHBoxLayout()
+            heading.addWidget(symbol(title))
+            heading.addWidget(text_label(title, "cardTitle"), 1)
+            stack.addLayout(heading)
             value = text_label("—", "metric")
             detail = text_label(caption, "muted")
-            stack.addWidget(value)
+            row = QHBoxLayout()
+            value.setWordWrap(False)
+            self.trends[title] = Trend()
+            row.addWidget(value)
+            row.addWidget(self.trends[title], 1)
+            stack.addLayout(row)
             stack.addWidget(detail)
             self.metrics[title] = (value, detail, caption)
-            metrics.addWidget(frame, 1)
-        layout.addLayout(metrics)
+            metrics.addLayout(stack, 1)
+        layout.addWidget(strip)
         self.system_stamp = text_label("", "muted")
+        self.system_stamp.setWordWrap(False)
+        self.system_stamp.setAlignment(Qt.AlignmentFlag.AlignRight)
         layout.addWidget(self.system_stamp)
 
         panels = QHBoxLayout()
         panels.setSpacing(12)
         speed, speed_layout = card("整体速度", "3X-UI · 面板整体收发速率")
         self.speed = text_label("", "reading")
+        self.speed.setTextFormat(Qt.TextFormat.RichText)
         self.panel_status = text_label("", "muted")
         self.configure_panel = QPushButton("配置 3X-UI 面板")
         self.chart = SpeedChart("最近 15 分钟内 · Mbps", legend=("下载", "上传"))
@@ -66,41 +89,48 @@ class Dashboard(QScrollArea):
 
         billing, billing_layout = card("VPS 流量", "KiwiVM · 当前计费周期")
         self.used = text_label("—", "reading")
+        self.used.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.billing_ring = UsageRing()
         self.configure_vps = QPushButton("配置 VPS 连接")
         self.billing_summary = text_label("", "muted")
         self.billing_stamp = text_label("", "muted")
         self.renewal = text_label(renewal_text(None), "reading")
         billing_layout.addWidget(self.configure_vps, alignment=Qt.AlignmentFlag.AlignLeft)
-        billing_layout.addWidget(self.billing_ring)
+        billing_layout.addWidget(self.billing_ring, 1)
         billing_layout.addWidget(self.used)
         billing_layout.addWidget(self.billing_summary)
         billing_layout.addWidget(self.billing_stamp)
-        billing_layout.addStretch()
         billing_layout.addWidget(self.renewal)
         panels.addWidget(billing, 1)
-        layout.addLayout(panels)
+        layout.addLayout(panels, 1)
 
         details = QHBoxLayout()
         details.setSpacing(12)
         sockets, sockets_layout = card("连接数", "3X-UI · 打开的套接字")
         self.socket_count = text_label("—", "metric")
-        sockets_layout.addWidget(self.socket_count)
+        summary = QHBoxLayout()
+        summary.addWidget(self.socket_count)
+        sockets_layout.addLayout(summary)
         self.socket_details = text_label("TCP — · UDP —", "muted")
-        sockets_layout.addWidget(self.socket_details)
-        sockets_layout.addStretch()
-        details.addWidget(sockets, 1)
+        self.socket_details.setWordWrap(False)
+        summary.addWidget(self.socket_details)
+        self.socket_trend = Trend()
+        summary.addWidget(self.socket_trend, 2)
+        details.addWidget(sockets, 3)
         services, service_layout = card("面板与 Xray")
         self.x_ui = text_label("", "reading")
         self.xray = text_label("", "reading")
         self.system_details = QPushButton("查看客户端")
-        service_layout.addWidget(self.x_ui)
-        service_layout.addWidget(self.xray)
-        service_layout.addStretch()
-        service_layout.addWidget(self.system_details, alignment=Qt.AlignmentFlag.AlignLeft)
+        versions = QVBoxLayout()
+        versions.addWidget(self.x_ui)
+        versions.addWidget(self.xray)
+        service_layout.addLayout(versions)
+        service_title = QHBoxLayout()
+        service_title.addWidget(service_layout.takeAt(0).widget(), 1)
+        service_title.addWidget(self.system_details)
+        service_layout.insertLayout(0, service_title)
         details.addWidget(services, 2)
         layout.addLayout(details)
-        layout.addStretch()
 
     def show_panel(self, monitor):
         connected = monitor.credentials is not None
@@ -120,7 +150,9 @@ class Dashboard(QScrollArea):
             ]
             down = count_text(network_rate(status.download), "{:.2f}")
             up = count_text(network_rate(status.upload), "{:.2f}")
-            self.speed.setText(f"下载  {down} Mbps     上传  {up} Mbps")
+            self.speed.setText(
+                f'<span style="color:#095fd9;font-size:18px">↓ 下载 {down} Mbps</span>'
+                f' &nbsp;&nbsp; <span style="color:#007961;font-size:18px">↑ 上传 {up} Mbps</span>')
             self.socket_count.setText(count_text(status.sockets))
             self.socket_details.setText(f"TCP {count_text(status.tcp)} · UDP {count_text(status.udp)}")
             self.x_ui.setText(f"3X-UI  {status.panel_version or '—'}")
@@ -133,7 +165,10 @@ class Dashboard(QScrollArea):
             self.socket_details.setText("TCP — · UDP —")
             self.x_ui.setText("3X-UI  —")
             self.xray.setText("Xray  —")
-        for (value, detail, caption), (reading, description) in zip(self.metrics.values(), readings):
+        stamp = monitor.stamp if connected else None
+        self.socket_trend.sample(stamp, status.sockets if status else None)
+        for (title, (value, detail, caption)), (reading, description) in zip(self.metrics.items(), readings):
+            self.trends[title].sample(stamp, reading)
             value.setText(percentage(reading))
             detail.setText(description or caption)
         if self._chart_points is not monitor.points:

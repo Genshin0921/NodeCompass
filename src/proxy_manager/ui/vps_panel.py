@@ -84,13 +84,13 @@ class VpsPanel(QWidget):
         layout.addWidget(self.api_status)
         layout.addWidget(self.ssh_status)
         self.tabs = QTabWidget()
-        overview_scroll = QScrollArea()
-        overview_scroll.setWidgetResizable(True)
-        overview_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        overview_scroll.setWidget(self.overview)
-        for widget, title in ((overview_scroll, "VPS 总览"), (self.kiwi, "KiwiVM 流量"),
+        for widget, title in ((self.overview, "VPS 总览"), (self.kiwi, "KiwiVM 流量"),
                               (self.bandwidth, "实时带宽"), (self.system, "系统监控")):
-            self.tabs.addTab(widget, title)
+            page = QScrollArea()
+            page.setWidgetResizable(True)
+            page.setFrameShape(QScrollArea.Shape.NoFrame)
+            page.setWidget(widget)
+            self.tabs.addTab(page, title)
         layout.addWidget(self.tabs)
         self.refresh_api.clicked.connect(self.manual_api)
         self.start_ssh.clicked.connect(self.start_monitoring)

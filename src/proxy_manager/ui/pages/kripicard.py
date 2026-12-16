@@ -7,13 +7,14 @@ from PySide6.QtCore import QSize, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLineEdit,
-    QListWidget, QListWidgetItem, QPushButton, QSplitter, QStackedWidget, QStyledItemDelegate, QTableWidget,
+    QListWidget, QListWidgetItem, QPushButton, QSplitter, QStackedWidget, QStyleOptionViewItem, QStyledItemDelegate, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from proxy_manager.provider.errors import ProviderError
 from proxy_manager.provider.kripicard import API_ROOT, KripiCardClient, monthly_spending, parse_time
 from proxy_manager.security.credentials import CredentialError, CredentialStore
+from ..glass import bank_card, symbol
 from ..smooth_scroll import SmoothWheelScroll
 from ..vps_views import plain
 
@@ -67,6 +68,8 @@ class CardListDelegate(QStyledItemDelegate):
     def initStyleOption(self, option, index):
         super().initStyleOption(option, index)
         foreground = index.data(Qt.ItemDataRole.ForegroundRole)
+        if option.rect.width() and option.rect.width() < 290:
+            option.features &= ~QStyleOptionViewItem.ViewItemFeature.HasDecoration
         if isinstance(foreground, QBrush):
             option.palette.setBrush(QPalette.ColorRole.HighlightedText, foreground)
 
@@ -163,18 +166,21 @@ class KripiCardPage(QWidget):
         self.cards = QListWidget()
         self.cards.setItemDelegate(CardListDelegate(self.cards))
         self.card_scroll = SmoothWheelScroll(self.cards)
-        self.cards.setMinimumWidth(230)
-        self.cards.setSpacing(5)
-        self.cards.setWordWrap(True)
+        self.cards.setMinimumWidth(240)
+        self.cards.setIconSize(QSize(40, 26))
+        self.card_icon = bank_card()
+        self.cards.setSpacing(3)
+        self.cards.setWordWrap(False)
         self.cards.setStyleSheet(
-            "QListWidget { background: #f1f6fd; border: 0; }"
-            "QListWidget::item { border: 1px solid #d3e2f5; border-radius: 7px; "
-            "background: white; padding: 8px; }"
-            "QListWidget::item:selected { background: #dfecff; border-color: #5392e5; }"
+            "QListWidget { background: transparent; border: 0; }"
+            "QListWidget::item { border: 1px solid transparent; border-radius: 12px; "
+            "background: #f9fbff; padding: 5px; }"
+            "QListWidget::item:selected { background: #ddebff; border-color: #a7cdfb; }"
         )
         self.status = plain()
         self.status.setWordWrap(True)
         self.detail_stack = QStackedWidget()
+        self.detail_stack.setProperty("role", "surface")
         empty = plain("请在左侧选择一张卡片")
         empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.detail_stack.addWidget(empty)
@@ -182,13 +188,14 @@ class KripiCardPage(QWidget):
         self.detail_stack.addWidget(self.detail)
         self.detail_status = plain()
         self.detail_status.setWordWrap(True)
+        self.detail_status.setProperty("role", "muted")
         self.transaction_status = plain()
         self.transaction_status.setWordWrap(True)
         face = QFrame()
         face.setObjectName("KripiCardFace")
         face.setStyleSheet(
             "QFrame#KripiCardFace { border: 1px solid #3c5c88; border-radius: 16px;"
-            " background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #172742, stop:1 #264a70); }"
+            " background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #253f78, stop:0.44 #102242, stop:0.48 #335084, stop:0.49 #16294f, stop:1 #0b1937); }"
             "QFrame#KripiCardFace QLabel { color: #eef6ff; background: transparent; }"
             "QFrame#KripiCardFace QLabel[cardCaption=true] { color: #b5cbe5; }"
         )
@@ -204,7 +211,7 @@ class KripiCardPage(QWidget):
         face_header.addWidget(self.brand)
         face_layout.addLayout(face_header)
         self.card_number = plain(EMPTY)
-        self.card_number.setStyleSheet("font-size: 23px; font-weight: bold;")
+        self.card_number.setStyleSheet("font-size: 21px; font-weight: 500;")
         self.card_number.setWordWrap(True)
         number_caption = plain("卡号")
         number_caption.setProperty("cardCaption", True)
@@ -215,6 +222,7 @@ class KripiCardPage(QWidget):
         self.expiry = plain(EMPTY)
         self.cvv = plain(EMPTY)
         self.balance = plain(EMPTY)
+        self.balance.setProperty("role", "reading")
         face_fields = QHBoxLayout()
         for title, value in (("持卡人", self.holder), ("有效期", self.expiry), ("CVV", self.cvv)):
             field = QVBoxLayout()
@@ -227,11 +235,13 @@ class KripiCardPage(QWidget):
         self.card_id = plain(EMPTY)
         self.card_id.setWordWrap(True)
         self.created_at = plain(EMPTY)
+        self.created_at.setWordWrap(True)
         metadata = QFormLayout()
         metadata.addRow("可用余额", self.balance)
         metadata.addRow("创建时间", self.created_at)
         metadata.addRow("卡片 ID", self.card_id)
         self.balance.setWordWrap(True)
+        self.card_id.setMinimumWidth(110)
         self.history_label = plain("最近交易")
         self.refresh_transactions = QPushButton("刷新交易")
         self.refresh_transactions.clicked.connect(self.load_transactions)
@@ -242,12 +252,17 @@ class KripiCardPage(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setColumnWidth(5, 108)
         self.table.verticalHeader().hide()
-        for column, width in enumerate((174, 65, 185, 90, 64)):
+        for column, width in enumerate((168, 72, 118, 106, 65)):
             self.table.setColumnWidth(column, width)
         detail_layout = QVBoxLayout(self.detail)
-        detail_layout.addWidget(face)
-        detail_layout.addLayout(metadata)
+        profile = QHBoxLayout()
+        profile.setSpacing(16)
+        profile.addWidget(face, 3)
+        profile.addLayout(metadata, 2)
+        detail_layout.addLayout(profile)
+        self.history_label.setProperty("role", "sectionTitle")
         detail_layout.addWidget(self.detail_status)
         transaction_header = QHBoxLayout()
         transaction_header.addWidget(self.history_label, 1)
@@ -257,25 +272,39 @@ class KripiCardPage(QWidget):
         detail_layout.addWidget(self.table, 1)
 
         layout = QVBoxLayout(self)
-        summary = QHBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        ribbon = QFrame()
+        ribbon.setProperty("role", "card")
+        summary = QHBoxLayout(ribbon)
+        summary.setContentsMargins(4, 3, 4, 3)
         self.summary_values = []
         for title in ("卡片总数", "有效", "总余额", "本月支出"):
             frame = QFrame()
-            frame.setObjectName("KripiCardSummary")
-            frame.setStyleSheet("QFrame#KripiCardSummary { background: white; border: 1px solid #d3e2f5; "
-                                "border-radius: 9px; }")
+            if self.summary_values:
+                separator = QFrame()
+                separator.setFixedWidth(1)
+                separator.setStyleSheet("background:#dae5f4")
+                summary.addWidget(separator)
             box = QVBoxLayout(frame)
-            box.setContentsMargins(14, 12, 14, 12)
+            box.setContentsMargins(12, 7, 12, 7)
+            box.setSpacing(2)
             figure, caption = plain("—"), plain()
-            figure.setStyleSheet("font-size: 23px; font-weight: bold; color: #124a91;")
+            figure.setStyleSheet("font-size: 23px; font-weight: 600;")
+            figure.setWordWrap(True)
+            caption.setProperty("role", "muted")
             caption.setWordWrap(True)
-            box.addWidget(plain(title))
+            header = QHBoxLayout()
+            header.addWidget(symbol({"卡片总数":"虚拟卡", "有效":"有效", "总余额":"存储", "本月支出":"导出"}[title]))
+            header.addWidget(plain(title), 1)
+            box.addLayout(header)
             box.addWidget(figure)
             box.addWidget(caption, 1)
             summary.addWidget(frame, 1)
             self.summary_values.append((figure, caption))
-        layout.addLayout(summary)
-        list_panel = QWidget()
+        layout.addWidget(ribbon)
+        list_panel = QFrame()
+        list_panel.setProperty("role", "card")
         list_layout = QVBoxLayout(list_panel)
         list_header = QHBoxLayout()
         list_header.addWidget(plain("卡片列表"), 1)
@@ -284,6 +313,7 @@ class KripiCardPage(QWidget):
         list_layout.addWidget(self.cards, 1)
         list_layout.addWidget(self.status)
         splitter = QSplitter()
+        splitter.setHandleWidth(12)
         splitter.setChildrenCollapsible(False)
         splitter.addWidget(list_panel)
         splitter.addWidget(self.detail_stack)
@@ -381,7 +411,10 @@ class KripiCardPage(QWidget):
             item = QListWidgetItem(f"{i + 1:02d}  {card.name or '虚拟卡'}\n"
                                    f"{identity or '—'}   ·   {state}\n"
                                    f"{amount}   ·   {created}")
-            item.setSizeHint(QSize(0, 78))
+            lines = "<br>".join(map(escape, item.text().splitlines()))
+            item.setToolTip(f"<qt>{lines}</qt>")
+            item.setIcon(self.card_icon)
+            item.setSizeHint(QSize(0, 80))
             if status in CARD_COLORS:
                 item.setForeground(QColor(CARD_COLORS[status]))
             self.cards.addItem(item)
@@ -512,12 +545,16 @@ class KripiCardPage(QWidget):
                                        row.merchant, amount, TRANSACTION_STATUS.get(row.status, row.status),
                                        reason)):
                 item = QTableWidgetItem(value or "—")
+                if j == 4 and row.status in TRANSACTION_STATUS:
+                    item.setForeground(QColor({"success": "#007440", "pending": "#995400"}.get(row.status, "#b22b36")))
                 if j == 2 and value:
                     item.setToolTip(f"<qt>{escape(value)}</qt>")
                 elif j == 5 and value:
                     original = row.reason or row.reason_code
                     tooltip = escape(value) if value == original else f"{escape(value)}<br>{escape(original)}"
                     item.setToolTip(f"<qt>{tooltip}</qt>")
+                if j == 3:
+                    item.setToolTip(amount)
                 self.table.setItem(i, j, item)
         self.history_label.setText(f"最近交易 · {len(history.rows)} 条")
         self.transaction_status.setText("接口仅返回部分记录" if history.partial else "")

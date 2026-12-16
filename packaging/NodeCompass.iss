@@ -5,8 +5,8 @@
 [Setup]
 AppId={{6DDD4790-6A92-4BA2-B13D-5CFF231343FA}
 AppName=节点罗盘
-AppVersion=0.3.26
-VersionInfoVersion=0.3.26.0
+AppVersion=0.3.29
+VersionInfoVersion=0.3.29.0
 VersionInfoDescription=节点罗盘安装程序
 DefaultDirName={localappdata}\Programs\NodeCompass
 DefaultGroupName=节点罗盘
@@ -19,10 +19,14 @@ MinVersion=10.0
 UninstallDisplayName=节点罗盘
 UninstallDisplayIcon={app}\NodeCompass.exe
 SetupIconFile=..\src\proxy_manager\assets\app.ico
-OutputBaseFilename=NodeCompass-0.3.26-Setup-win-x64
+OutputBaseFilename=NodeCompass-0.3.29-Setup-win-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+DisableWelcomePage=no
+WizardImageFile={#PayloadDir}\wizard.bmp
+WizardSmallImageFile={#PayloadDir}\header.bmp
+WizardImageStretch=yes
 CloseApplications=yes
 RestartApplications=no
 ShowLanguageDialog=no
@@ -30,6 +34,12 @@ UsePreviousTasks=no
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+
+[Messages]
+WelcomeLabel1=欢迎安装节点罗盘
+WelcomeLabel2=节点罗盘 0.3.29%n%n在一个工作区管理 ISP 代理、3X-UI、VPS 和虚拟卡。%n%n选择“下一步”检查安装位置和启动选项。
+FinishedHeadingLabel=节点罗盘已安装
+FinishedLabel=你可以从开始菜单打开节点罗盘，或选择下方的启动选项。
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式："; Flags: unchecked
@@ -185,4 +195,15 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
     RemoveOwnStartup();
+end;
+
+procedure InitializeWizard;
+begin
+  WizardForm.Color := $FFF7F0;
+  WizardForm.MainPanel.Color := clWhite;
+  WizardForm.WelcomeLabel1.Font.Color := $77390F;
+  WizardForm.WelcomeLabel2.Font.Color := $775436;
+  WizardForm.FinishedHeadingLabel.Font.Color := $77390F;
+  WizardForm.PageNameLabel.Font.Color := $CB5E08;
+  WizardForm.PageDescriptionLabel.Font.Color := $775436;
 end;

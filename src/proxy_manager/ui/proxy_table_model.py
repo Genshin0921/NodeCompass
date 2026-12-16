@@ -1,6 +1,7 @@
 from collections.abc import Callable
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
+from PySide6.QtGui import QColor
 from sqlalchemy.exc import SQLAlchemyError
 
 from proxy_manager.provider.proxy_cheap import supplier
@@ -86,6 +87,9 @@ class ProxyTableModel(QAbstractTableModel):
             return None
         column = index.column()
         row = self.rows[index.row()]
+        if role == Qt.ItemDataRole.ForegroundRole and column == HEADERS.index("状态"):
+            ink = {"活跃": "#087543", "系统错误": "#c12435"}.get(status_label(row.status))
+            return QColor(ink) if ink else None
         link = self.panel_link(row)
         if role == Qt.ItemDataRole.ToolTipRole and column in (COUNTRY_COLUMN, PROVINCE_COLUMN, CITY_COLUMN):
             value = self.labels(row)[column - COUNTRY_COLUMN]

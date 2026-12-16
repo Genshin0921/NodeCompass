@@ -7,8 +7,9 @@ import qrcode
 from qrcode.exceptions import DataOverflowError
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPixmap, QShortcut
+from .sheets import GlassDialog
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel,
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -127,19 +128,22 @@ def attach_confirmed_ids(data, ids):
     return replace(data, rows=tuple(replace(row, record_id=ids[row.name]) for row in data.rows))
 
 
-def subscription_qr(url):
+def subscription_qr(url, side=350, density=1.0):
     code = qrcode.QRCode(border=4)
     code.add_data(url)
     code.make(fit=True)
     modules = code.get_matrix()
-    scale = max(3, 256 // len(modules))
-    image = QImage(len(modules) * scale, len(modules) * scale, QImage.Format.Format_RGB32)
+    pixels = round(side * density)
+    edges = [round(i * pixels / len(modules)) for i in range(len(modules) + 1)]
+    image = QImage(pixels, pixels, QImage.Format.Format_RGB32)
     image.fill(Qt.GlobalColor.white)
     with QPainter(image) as painter:
         for y, row in enumerate(modules):
             for x, black in enumerate(row):
                 if black:
-                    painter.fillRect(x * scale, y * scale, scale, scale, Qt.GlobalColor.black)
+                    painter.fillRect(edges[x], edges[y], edges[x+1] - edges[x],
+                                     edges[y+1] - edges[y], Qt.GlobalColor.black)
+    image.setDevicePixelRatio(density)
     return QPixmap.fromImage(image)
 
 
@@ -199,22 +203,33 @@ class PanelInventory(QWidget):
         header.sectionClicked.connect(self.sort_by)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
-        for column, width in enumerate((150, 64, 86, 108, 100, 54, 88, 103)):
+        for column, width in enumerate((156, 68, 110, 120, 126, 74, 104, 103)):
             self.table.setColumnWidth(column, width)
         self.table.verticalHeader().hide()
         actions = QHBoxLayout()
-        for button in (self.refresh, self.add_client, self.subscription, self.previous, self.next):
-            actions.addWidget(button)
+        self.setProperty("role", "surface")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        title = plain("客户端")
+        title.setProperty("role", "sectionTitle")
+        actions.addWidget(title)
         actions.addStretch()
+        for button in (self.refresh, self.subscription, self.add_client):
+            actions.addWidget(button)
         layout = QVBoxLayout(self)
         layout.addLayout(actions)
-        layout.addWidget(plain("流量直接取自 3X-UI 面板。中转VPS 不参与流量排序。"))
+        hint = plain("双击客户端名称查看订阅二维码。流量取自 3X-UI 面板，中转VPS 不参与流量排序。")
+        hint.setProperty("role", "muted")
+        layout.addWidget(hint)
         if self.geo is not None:
             layout.addWidget(plain("地区随客户端列表显示。点击「刷新客户端」可重新核对配置代理地址；"
                                    "地区不代表全部流量的实际出口。"))
             layout.addWidget(self.geo_status)
         layout.addWidget(self.table, 1)
-        layout.addWidget(self.status)
+        footer = QHBoxLayout()
+        footer.addWidget(self.status, 1)
+        footer.addWidget(self.previous)
+        footer.addWidget(self.next)
+        layout.addLayout(footer)
         layout.addWidget(self.create_status)
         self.timer = QTimer(self)
         self.timer.setInterval(100)
@@ -538,20 +553,28 @@ class PanelInventory(QWidget):
         if column != NAME_COLUMN or not 0 <= row < len(self.visible_rows) or self.credentials is None or self.dialog is not None:
             return
         client = self.visible_rows[row]
-        self.dialog = QDialog(self)
+        side = min(350, max(248, self.screen().availableGeometry().height() - 280))
+        self.dialog = GlassDialog(self, "订阅二维码", "3X-UI", side + 40, compact=True)
         self.dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.dialog.setWindowTitle("订阅二维码")
-        layout = QVBoxLayout(self.dialog)
-        layout.addWidget(plain(client.name))
+        layout = self.dialog.body
+        name = plain(client.name)
+        name.setWordWrap(True)
+        name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(name)
         self.qr_image = QLabel()
+        self.qr_image.setObjectName("qr")
+        self.qr_image.setFixedSize(side + 2, side + 2)
         self.qr_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.qr_image)
+        layout.addWidget(self.qr_image, 0, Qt.AlignmentFlag.AlignHCenter)
         self.qr_status = plain("正在读取订阅地址…" if client.sub_id else "此客户端没有订阅 ID。")
+        self.qr_status.setWordWrap(True)
+        self.qr_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.qr_status)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.button(QDialogButtonBox.StandardButton.Close).setText("关闭")
         buttons.rejected.connect(self.dialog.reject)
-        layout.addWidget(buttons)
+        self.dialog.footer.addWidget(buttons)
+        self.dialog.finish_design(buttons.button(QDialogButtonBox.StandardButton.Close))
         self.dialog.finished.connect(self.dialog_closed)
         self.dialog.open()
         self.update_buttons()
@@ -616,7 +639,8 @@ class PanelInventory(QWidget):
             self.qr_status.setText(ERRORS.get(worker.result, "无法读取订阅地址。"))
             return
         try:
-            self.qr_image.setPixmap(subscription_qr(worker.result))
+            self.qr_image.setPixmap(subscription_qr(
+                worker.result, self.qr_image.width() - 2, self.qr_image.devicePixelRatioF()))
         except DataOverflowError:
             self.qr_status.setText("订阅地址过长，无法生成二维码。")
             return

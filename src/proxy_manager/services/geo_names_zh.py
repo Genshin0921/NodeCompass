@@ -8,6 +8,17 @@ from proxy_manager.services.geo_us_city_names_user import USER_US_CITY_NAMES
 
 _HAN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af]")
 
+REGION_NAMES = {
+    ("US", "texas"): "德克萨斯州",
+    ("US", "new york"): "纽约州",
+    ("GB", "england"): "英格兰",
+}
+
+CITY_NAMES = {
+    ("GB", "london"): "伦敦",
+}
+
+
 _NAMES = {
     "ashburn": "阿什本",
     "virginia": "弗吉尼亚州",

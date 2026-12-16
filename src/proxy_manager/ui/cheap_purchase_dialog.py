@@ -1,7 +1,8 @@
 from PySide6.QtCore import QSignalBlocker
+from .sheets import GlassDialog
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLineEdit,
-    QPushButton, QSpinBox, QVBoxLayout,
+    QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLineEdit,
+    QPushButton, QSpinBox,
 )
 
 from proxy_manager.display_labels import country_label, rental_period_label
@@ -19,11 +20,9 @@ def populate(box, pairs):
             box.addItem(label, value)
 
 
-class CheapPurchaseDialog(QDialog):
+class CheapPurchaseDialog(GlassDialog):
     def __init__(self, parent, checkout, start_job, audit):
-        super().__init__(parent)
-        self.setWindowTitle("Proxy-Cheap · 购买静态住宅 ISP（IPv4）")
-        self.setMinimumWidth(510)
+        super().__init__(parent, "Proxy-Cheap · 购买静态住宅 ISP（IPv4）", "购买", 490)
         self.checkout, self.start_job, self.audit = checkout, start_job, audit
         self.busy = False
         self.options = self.approved = None
@@ -49,14 +48,18 @@ class CheapPurchaseDialog(QDialog):
         actions = QHBoxLayout()
         for button, callback in ((self.check, self.price), (self.buy, self.purchase),
                                  (self.resolve, self.unlock), (self.close_button, self.reject)):
-            actions.addWidget(button)
+            if button is self.resolve:
+                self.footer.addWidget(button)
+            else:
+                actions.addWidget(button)
             button.clicked.connect(callback)
             button.setAutoDefault(False)
-        layout = QVBoxLayout(self)
+        layout = self.body
         layout.addLayout(self.form)
+        self.quote_label.setProperty("role", "reading")
         layout.addWidget(self.quote_label)
         layout.addWidget(self.status)
-        layout.addLayout(actions)
+        self.footer.addLayout(actions)
         self.plan.currentIndexChanged.connect(self.setup)
         self.country.currentIndexChanged.connect(self.regions)
         self.region.currentIndexChanged.connect(self.cities)
@@ -65,6 +68,7 @@ class CheapPurchaseDialog(QDialog):
                        self.quantity.valueChanged, self.coupon.textChanged, self.renew.toggled):
             signal.connect(self.invalidate)
         self.update_buttons()
+        self.finish_design(self.buy)
 
     def invalidate(self):
         self.approved = None

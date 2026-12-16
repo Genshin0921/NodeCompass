@@ -22,7 +22,7 @@ def _slope(points, index):
 class SpeedChart(TrafficChart):
     def __init__(self, *args, **kwargs):
         self._view = self._target = None
-        super().__init__(*args, colors=("#2166d9", "#00859d"), grid=True, **kwargs)
+        super().__init__(*args, colors=("#0a70ff", "#009678"), grid=True, **kwargs)
         self._hover = None
         self.setMouseTracking(True)
         self.animation = QVariantAnimation(self)
@@ -121,7 +121,10 @@ class SpeedChart(TrafficChart):
         p.setBrush(QColor(24, 52, 90, 24))
         p.drawRoundedRect(box.translated(0, 3), 9, 9)
         p.setPen(QColor("#c8d9ed"))
-        p.setBrush(QColor(255, 255, 255, 249))
+        glass = QLinearGradient(box.topLeft(), box.bottomRight())
+        glass.setColorAt(0, QColor(255, 255, 255, 248))
+        glass.setColorAt(1, QColor(225, 241, 255, 245))
+        p.setBrush(glass)
         p.drawRoundedRect(box, 9, 9)
         for i, (label, color) in enumerate(rows):
             y = top + 7 + line * i

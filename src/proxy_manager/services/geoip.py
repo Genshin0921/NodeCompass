@@ -15,7 +15,7 @@ from threading import RLock
 from IP2Location import IP2Location
 
 from proxy_manager.display_labels import country_label
-from proxy_manager.services.geo_names_zh import has_han, localized_name, us_city_name
+from proxy_manager.services.geo_names_zh import CITY_NAMES, REGION_NAMES, has_han, localized_name, us_city_name
 
 SOURCE = "IP2Location LITE DB3"
 IP2_OFFLINE = SOURCE
@@ -181,13 +181,18 @@ def ip2_location_data(code, country, region, city):
     def named(value):
         return {"names": {"en": value}} if isinstance(value, str) and value.strip() not in {"", "-"} else {}
     province = named(region)
-    if code == "US" and isinstance(region, str) and region.strip().casefold() == "new york":
-        province["names"]["zh-CN"] = "纽约州"
+    country_code = code.strip().upper() if isinstance(code, str) else ""
+    if province:
+        translated = REGION_NAMES.get((country_code, region.strip().casefold()))
+        if translated:
+            province["names"]["zh-CN"] = translated
     if code == "US" and isinstance(city, str) and city.strip().casefold() == "new york":
         city = "New York City"
     city_data = named(city)
-    if code == "US" and city_data and isinstance(region, str) and not localized_name(city_data, ""):
-        translated = us_city_name(region, city)
+    if city_data and not localized_name(city_data, ""):
+        translated = CITY_NAMES.get((country_code, city.strip().casefold()))
+        if country_code == "US" and isinstance(region, str):
+            translated = us_city_name(region, city)
         if translated:
             city_data["names"]["zh-CN"] = translated
     return {"country": {**named(country), "iso_code": code},

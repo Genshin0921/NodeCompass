@@ -10,6 +10,7 @@ analysis = Analysis(
     pathex=[str(SOURCE)],
     datas=[
         (str(SOURCE / "proxy_manager" / "assets" / "app.png"), "proxy_manager/assets"),
+        (str(SOURCE / "proxy_manager" / "assets" / "arrow*.svg"), "proxy_manager/assets"),
         (str(MIGRATIONS / "env.py"), DESTINATION),
         (str(MIGRATIONS / "script.py.mako"), DESTINATION),
         (str(MIGRATIONS / "versions" / "000*.py"), DESTINATION + "/versions"),

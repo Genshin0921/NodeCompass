@@ -82,3 +82,14 @@ def test_source_and_license_visible(qtbot, tmp_path):
     assert "IP2Location LITE" in text and "https://www.ip2location.com" in text
     assert "本地离线查询" in text and "未找到数据库" in text
     assert "Ping0" not in text and "MaxMind" not in text and "DB-IP" not in text
+
+
+@pytest.mark.parametrize("code,region,city,expected", [
+    ("US", "Texas", "Dallas", ("美国", "德克萨斯州", "达拉斯")),
+    ("GB", "England", "London", ("英国", "英格兰", "伦敦")),
+    ("GB", " ENGLAND ", " london ", ("英国", "英格兰", "伦敦")),
+    ("CA", "England", "London", ("加拿大", "州／省暂无中文名", "城市暂无中文名")),
+])
+def test_country_specific_location_labels(code, region, city, expected):
+    loc = parse_location(ip2_location_data(code, "", region, city), "", "fixture")
+    assert (loc.country, loc.province, loc.city) == expected
