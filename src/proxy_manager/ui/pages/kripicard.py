@@ -3,10 +3,10 @@ from html import escape
 from threading import Event
 from time import monotonic
 
-from PySide6.QtCore import QSize, QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QSettings, QSize, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLineEdit,
+    QAbstractItemView, QComboBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLineEdit,
     QListWidget, QListWidgetItem, QPushButton, QSplitter, QStackedWidget, QStyleOptionViewItem, QStyledItemDelegate, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -25,7 +25,9 @@ MESSAGES = {
     "rejected": "KripiCard 未批准这次查询，请核对账户权限或卡片状态。",
     "redirect": "接口返回了重定向，查询已停止。",
     "rate": "KripiCard 暂时限制了查询，请稍后再试。",
-    "timeout": "KripiCard 查询超时。",
+    "timeout": "KripiCard 查询超时，已重试一次。",
+    "connect_timeout": "KripiCard 连接超时，已重试一次。请检查虚拟卡连接方式。",
+    "read_timeout": "KripiCard 响应超时，已重试一次。请稍后刷新。",
     "network": "无法连接 KripiCard，请检查网络。",
 }
 CARD_STATUS = {"active": "有效", "frozen": "冻结", "freezed": "冻结", "pending": "待处理",
@@ -95,9 +97,17 @@ def _balance_display(balance):
 class KripiCardSettings(QWidget):
     credentials_changed = Signal(bool)
 
-    def __init__(self, store):
+    def __init__(self, store, directory=None):
         super().__init__()
         self.store = store
+        self.preferences = (QSettings(str(directory / "kripicard.ini"), QSettings.Format.IniFormat, self)
+                            if directory is not None else None)
+        self.connection = QComboBox()
+        self.connection.addItem("跟随系统代理", "system")
+        self.connection.addItem("直接连接", "direct")
+        if self.preferences and self.preferences.value("connection") == "direct":
+            self.connection.setCurrentIndex(1)
+        self.connection.currentIndexChanged.connect(self.save_connection)
         self.key = QLineEdit(placeholderText="输入新密钥，留空保留已保存的密钥")
         self.key.setMaxLength(512)
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
@@ -111,11 +121,22 @@ class KripiCardSettings(QWidget):
         actions.addStretch()
         layout = QFormLayout(self)
         layout.addRow("API 地址", plain(API_ROOT))
+        layout.addRow("连接方式", self.connection)
+        layout.addRow(plain("仅用于虚拟卡，切换后自动保存。未设置系统代理时直接连接。"))
         layout.addRow("API Key", self.key)
         layout.addRow(actions)
         layout.addRow(self.status)
         self.save_key.clicked.connect(self.save)
         self.clear_key.clicked.connect(self.remove)
+
+    def save_connection(self):
+        if self.preferences is not None:
+            self.preferences.setValue("connection", self.connection.currentData())
+            self.preferences.sync()
+            if self.preferences.status() != QSettings.Status.NoError:
+                self.status.setText("无法保存连接方式，本次运行仍会使用当前选择。")
+                return
+        self.status.setText("虚拟卡连接方式已更新，下次查询生效。")
 
     def save(self):
         value = self.key.text().strip()
@@ -147,7 +168,7 @@ class KripiCardSettings(QWidget):
 
 
 class KripiCardPage(QWidget):
-    def __init__(self, start_job, *, store=None, client_factory=KripiCardClient):
+    def __init__(self, start_job, *, store=None, client_factory=None, directory=None):
         super().__init__()
         self.start_job = start_job
         self.store = store if store is not None else CredentialStore(target="ProxyManager/KripiCard/v1")
@@ -160,7 +181,7 @@ class KripiCardPage(QWidget):
         self.card_rows = ()
         self.summary_cancel = Event()
 
-        self.settings = KripiCardSettings(self.store)
+        self.settings = KripiCardSettings(self.store, directory)
         self.settings.credentials_changed.connect(self.credentials_changed)
         self.refresh = QPushButton("刷新卡片")
         self.cards = QListWidget()
@@ -335,14 +356,13 @@ class KripiCardPage(QWidget):
     def set_busy(self, busy):
         self.app_busy = busy
         available = not self.app_busy and not self.job_busy
-        for widget in (self.settings.save_key, self.settings.clear_key, self.refresh, self.cards):
+        for widget in (self.settings.connection, self.settings.save_key, self.settings.clear_key, self.refresh, self.cards):
             widget.setEnabled(available)
         self.refresh_transactions.setEnabled(available and self.selected_card is not None)
 
     def load_cards(self):
         if self.app_busy or self.job_busy:
             return
-        self.close_details()
         self.run(lambda client: client.list_cards(), self.show_cards, "正在读取卡片…")
 
     def reset_cards(self):
@@ -375,9 +395,12 @@ class KripiCardPage(QWidget):
         self.set_busy(self.app_busy)
         status.setText(message)
 
+        system_proxy = self.settings.connection.currentData() == "system"
+
         def work():
             try:
-                with self.client_factory(key) as client:
+                with (self.client_factory(key) if self.client_factory else
+                      KripiCardClient(key, use_system_proxy=system_proxy)) as client:
                     return task(client)
             except ProviderError as error:
                 return error.kind
@@ -443,7 +466,7 @@ class KripiCardPage(QWidget):
                 try:
                     history = client.transactions(card)
                 except ProviderError as error:
-                    if error.kind in {"auth", "rate", "redirect", "network", "timeout"}:
+                    if error.kind in {"auth", "rate", "redirect", "network", "timeout", "connect_timeout", "read_timeout"}:
                         break
                     continue
                 result = monthly_spending((history,), now)

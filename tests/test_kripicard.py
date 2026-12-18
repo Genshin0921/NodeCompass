@@ -305,3 +305,76 @@ def test_monthly_spending_uses_beijing_boundary_and_successful_authorizations():
                  ))
     assert monthly_spending([TransactionHistory(rows, CardBalance(), False)], now) == (Decimal("2.18"), 1)
     assert monthly_spending([TransactionHistory(rows, CardBalance(), True)], now) is None
+
+
+@pytest.mark.parametrize(("error", "kind"), [
+    (httpx.ConnectTimeout, "connect_timeout"), (httpx.ReadTimeout, "read_timeout"),
+    (httpx.WriteTimeout, "timeout"),
+])
+def test_only_one_retry_and_redacted_timeout(error, kind):
+    respond = Mock(side_effect=error(KEY))
+    with KripiCardClient(KEY, transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(ProviderError) as caught:
+            client.list_cards()
+    assert caught.value.kind == kind and KEY not in str(caught.value)
+    assert respond.call_count == 2
+
+
+def test_timeout_retry_succeeds_without_changing_route(monkeypatch):
+    proxy = Mock(side_effect=AssertionError("unexpected system proxy"))
+    monkeypatch.setattr("proxy_manager.provider.kripicard._windows_proxy", proxy)
+    respond = Mock(side_effect=[httpx.ReadTimeout("slow"), httpx.Response(200, json={"success": True, "data": []})])
+    with KripiCardClient(KEY, transport=httpx.MockTransport(respond)) as client:
+        assert client.list_cards() == ()
+    assert respond.call_count == 2 and not proxy.called
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 500, 302])
+def test_http_status_not_retried(status):
+    respond = Mock(return_value=httpx.Response(status))
+    with KripiCardClient(KEY, transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(ProviderError):
+            client.list_cards()
+    assert respond.call_count == 1
+
+
+def test_virtual_card_proxy_is_client_local(monkeypatch):
+    factory = Mock()
+    monkeypatch.setattr(httpx, "Client", factory)
+    proxy = Mock(return_value="http://localhost:1234")
+    monkeypatch.setattr("proxy_manager.provider.kripicard._windows_proxy", proxy)
+    for system in (True, False):
+        with KripiCardClient(KEY, use_system_proxy=system):
+            kwargs = factory.call_args.kwargs
+            assert kwargs["proxy"] == (proxy.return_value if system else None)
+            assert kwargs["verify"] and not kwargs["trust_env"] and not kwargs["follow_redirects"]
+    proxy.assert_called_once_with()
+
+
+def test_virtual_card_route_persistence_and_failed_refresh(qtbot, tmp_path, monkeypatch):
+    store = Mock()
+    store.load.return_value = SimpleNamespace(key=KEY)
+    fixture = Fixture()
+    factory = Mock(side_effect=lambda key, **kwargs: fixture.client(key))
+    monkeypatch.setattr("proxy_manager.ui.pages.kripicard.KripiCardClient", factory)
+    def page():
+        widget = KripiCardPage(lambda action, done, _: done(action()), store=store, directory=tmp_path)
+        qtbot.addWidget(widget)
+        qtbot.addWidget(widget.settings)
+        return widget
+    first = page()
+    assert first.settings.connection.currentData() == "system"
+    first.settings.connection.setCurrentIndex(1)
+    assert not store.save.called and not store.load.called
+    assert KEY not in (tmp_path / "kripicard.ini").read_text()
+    second = page()
+    second.load_cards()
+    assert second.cards.count() == 1
+    assert all(not call.kwargs["use_system_proxy"] for call in factory.call_args_list)
+    second.cards.setCurrentRow(0)
+    second.settings.connection.setCurrentIndex(0)
+    fixture.respond = Mock(side_effect=httpx.ConnectTimeout("timeout"))
+    second.load_cards()
+    assert factory.call_args.kwargs["use_system_proxy"]
+    assert "连接超时" in second.status.text()
+    assert second.cards.count() == 1 and second.table.rowCount() == 2

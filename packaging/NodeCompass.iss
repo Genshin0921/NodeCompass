@@ -5,8 +5,8 @@
 [Setup]
 AppId={{6DDD4790-6A92-4BA2-B13D-5CFF231343FA}
 AppName=节点罗盘
-AppVersion=0.3.29
-VersionInfoVersion=0.3.29.0
+AppVersion=0.3.30
+VersionInfoVersion=0.3.30.2
 VersionInfoDescription=节点罗盘安装程序
 DefaultDirName={localappdata}\Programs\NodeCompass
 DefaultGroupName=节点罗盘
@@ -19,7 +19,7 @@ MinVersion=10.0
 UninstallDisplayName=节点罗盘
 UninstallDisplayIcon={app}\NodeCompass.exe
 SetupIconFile=..\src\proxy_manager\assets\app.ico
-OutputBaseFilename=NodeCompass-0.3.29-Setup-win-x64
+OutputBaseFilename=NodeCompass-0.3.30-r3-Setup-win-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -37,7 +37,7 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 
 [Messages]
 WelcomeLabel1=欢迎安装节点罗盘
-WelcomeLabel2=节点罗盘 0.3.29%n%n在一个工作区管理 ISP 代理、3X-UI、VPS 和虚拟卡。%n%n选择“下一步”检查安装位置和启动选项。
+WelcomeLabel2=节点罗盘 0.3.30%n%n在一个工作区管理 ISP 代理、3X-UI、VPS 和虚拟卡。%n%n选择“下一步”检查安装位置和启动选项。
 FinishedHeadingLabel=节点罗盘已安装
 FinishedLabel=你可以从开始菜单打开节点罗盘，或选择下方的启动选项。
 
@@ -86,15 +86,38 @@ function WaitForSingleObject(Handle: Cardinal; Milliseconds: Cardinal): Cardinal
 function CloseHandle(Handle: Cardinal): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
 
-function CloseInstalledNodeCompass(): Boolean;
+function OpenExistingFile(Name: String; Access, Share: Cardinal; Security: DWORD_PTR;
+  Disposition, Attributes: Cardinal; Template: DWORD_PTR): THandle;
+  external 'CreateFileW@kernel32.dll stdcall';
+
+{ The one-file launcher can outlive its GUI. Probe the existing image without writing. }
+function ImageReleased(const Target: String): Boolean;
+var
+  FileHandle: THandle;
+begin
+  Result := True;
+  if not FileExists(Target) then Exit;
+  FileHandle := OpenExistingFile(Target, $40000000, 7, 0, 3, 0, 0);
+  if FileHandle <> $FFFFFFFF then
+    CloseHandle(FileHandle)
+  else
+    Result := False;
+end;
+
+function CloseInstalledNodeCompass(var Declined: Boolean): Boolean;
 var
   Window: HWND;
   ProcessId, CurrentPid, Size, ExitMessage: Cardinal;
   Reply: DWORD_PTR;
   Process: Cardinal;
   ImagePath, Target: String;
+  Approved: Boolean;
+  Attempt: Integer;
+  Progress: TOutputProgressWizardPage;
 begin
   Result := True;
+  Declined := False;
+  Approved := WizardSilent;
   Target := ExpandConstant('{app}\NodeCompass.exe');
   ExitMessage := RegisterWindowMessage(UpgradeExitMessageName);
   Window := FindWindowEx(0, 0, 0, '节点罗盘');
@@ -113,13 +136,63 @@ begin
           if (CompareText(ImagePath, Target) = 0) and
              (GetWindowThreadProcessId(Window, CurrentPid) <> 0) and (CurrentPid = ProcessId) then
           begin
+            if not Approved then
+            begin
+              Approved := TaskDialogMsgBox('节点罗盘正在运行',
+                '更新前需要退出节点罗盘。请先保存未提交的内容。' + #13#10 + Target,
+                mbConfirmation, MB_YESNO, ['关闭软件并继续安装', '暂不安装，保持软件运行'], IDNO) = IDYES;
+              if not Approved then
+              begin
+                Declined := True;
+                Result := False;
+                Exit;
+              end;
+              { User may have closed the window while the prompt was open. }
+              if (WaitForSingleObject(Process, 0) = 0) or
+                 (GetWindowThreadProcessId(Window, CurrentPid) = 0) or (CurrentPid <> ProcessId) then
+              begin
+                Window := FindWindowEx(0, 0, 0, '节点罗盘');
+                Continue;
+              end;
+            end;
             Log('Requesting clean shutdown of the installed NodeCompass.');
-            Reply := 0;
-            if (ExitMessage = 0) or
-               (SendWindowMessage(Window, ExitMessage, 0, 0, SendAbortIfHung, 500, Reply) = 0) or
-               (Reply <> 1) then
-              PostWindowMessage(Window, WmClose, 0, 0);
-            Result := WaitForSingleObject(Process, 30000) = 0;
+            Result := False;
+            Progress := CreateOutputProgressPage('正在关闭节点罗盘', '等待当前操作完成后将自动继续安装。');
+            Progress.Show;
+            try
+              for Attempt := 1 to 150 do
+              begin
+                Progress.SetProgress(Attempt, 150);
+                if WaitForSingleObject(Process, 0) = 0 then
+                begin
+                  Result := True;
+                  Break;
+                end;
+                { A pending background job can defer an acknowledged exit.
+                  Repeat only for this original process and window. }
+                if ((Attempt = 1) or (Attempt = 16) or (Attempt = 51) or (Attempt = 101)) and
+                   (GetWindowThreadProcessId(Window, CurrentPid) <> 0) and (CurrentPid = ProcessId) then
+                begin
+                  Reply := 0;
+                  if (ExitMessage <> 0) and
+                     (SendWindowMessage(Window, ExitMessage, 0, 0, SendAbortIfHung, 1500, Reply) <> 0) and
+                     (Reply = 1) then
+                    Log('NodeCompass acknowledged the shutdown request.')
+                  else if (Attempt = 101) and
+                          (GetWindowThreadProcessId(Window, CurrentPid) <> 0) and (CurrentPid = ProcessId) then
+                    PostWindowMessage(Window, WmClose, 0, 0)
+                  else
+                    Log('Waiting for confirmation from NodeCompass.');
+                end;
+                if WaitForSingleObject(Process, 250) = 0 then
+                begin
+                  Result := True;
+                  Break;
+                end;
+              end;
+            finally
+              Progress.Hide;
+            end;
             if not Result then
               Log('NodeCompass did not exit before the installation timeout.');
             { Restart from the first window because the previous HWND may have been destroyed. }
@@ -164,6 +237,39 @@ begin
       Log('Could not remove this installation''s startup entry.');
 end;
 
+function ReadyForUpgrade(): Boolean;
+var
+  Declined: Boolean;
+  Reason: String;
+  Attempt: Integer;
+begin
+  repeat
+    Result := CloseInstalledNodeCompass(Declined);
+    if Declined then Exit;
+    Reason := '节点罗盘仍在运行。请等待当前任务结束，再点击重试。';
+    if Result then
+    begin
+      for Attempt := 1 to 50 do
+      begin
+        if ImageReleased(ExpandConstant('{app}\NodeCompass.exe')) then Exit;
+        Sleep(100);
+      end;
+      Result := False;
+      Reason := '安装目录中的程序文件仍被占用或无法写入，请检查目录权限后重试。';
+    end;
+    if WizardSilent then Exit;
+  until TaskDialogMsgBox('暂时无法更新节点罗盘',
+    Reason,
+    mbInformation, MB_YESNO, ['重试', '返回安装向导'], IDYES) <> IDYES;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID = wpReady) and not WizardSilent then
+    Result := ReadyForUpgrade();
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
@@ -172,7 +278,7 @@ begin
     Result := '安装路径太长，无法设置开机自启动。请选择较短的安装路径，或取消勾选开机自启动。';
     Exit;
   end;
-  if not CloseInstalledNodeCompass() then
+  if not ReadyForUpgrade() then
     Result := '节点罗盘尚未退出。请等待当前操作完成，或从系统托盘选择「退出软件」，然后重试安装。';
 end;
 

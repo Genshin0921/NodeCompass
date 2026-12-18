@@ -108,7 +108,7 @@ class MainWindow(QMainWindow):
         self.overview = OverviewPage()
         self.proxies.layout().addWidget(self.overview)
         self.history = HistoryPage()
-        self.kripicard = KripiCardPage(self.start_job)
+        self.kripicard = KripiCardPage(self.start_job, directory=directory)
         self.isp_settings = SettingsPage(directory)
         self.vps = VpsPanel(repository.database, retention_enabled=retention_enabled)
         self.panel = PanelMonitor(

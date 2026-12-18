@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
 import re
+import urllib.request
 from time import monotonic
 
 import httpx
@@ -133,15 +134,32 @@ def monthly_spending(histories, now):
     return total, count
 
 
+def _windows_proxy():
+    # Only the Windows HTTPS setting applies. Never read process-wide proxy or CA overrides.
+    registry = getattr(urllib.request, "getproxies_registry", None)
+    if not registry:
+        return None
+    proxy = registry().get("https")
+    if proxy and not urllib.request.proxy_bypass_registry("appapi.kripicard.com"):
+        return proxy
+    return None
+
+
 class KripiCardClient:
-    def __init__(self, key, *, transport=None):
+    def __init__(self, key, *, transport=None, use_system_proxy=True):
         if not isinstance(key, str) or not re.fullmatch(r"[!-~]{1,512}", key):
             raise ProviderError("invalid_key")
         self._key = key
         suppress_http_diagnostics()
-        self._http = httpx.Client(follow_redirects=False, trust_env=False, verify=True, transport=transport,
-                                  timeout=httpx.Timeout(8, connect=5),
-                                  headers={"Accept": "application/json", "Accept-Encoding": "identity"})
+        try:
+            proxy = _windows_proxy() if use_system_proxy and transport is None else None
+            self._http = httpx.Client(
+                follow_redirects=False, trust_env=False, verify=True, transport=transport, proxy=proxy,
+                timeout=httpx.Timeout(8, connect=5),
+                headers={"Accept": "application/json", "Accept-Encoding": "identity"},
+            )
+        except (ValueError, httpx.InvalidURL, ImportError, OSError):
+            raise ProviderError("network") from None
 
     def __enter__(self):
         return self
@@ -227,6 +245,21 @@ class KripiCardClient:
         if card_id is not None:
             request["card_id"] = card_id
         try:
+            return self._read(operation, request)
+        except httpx.TimeoutException:
+            pass
+        # Only the three read operations above may be repeated. Keep the same route.
+        try:
+            return self._read(operation, request)
+        except httpx.ConnectTimeout:
+            raise ProviderError("connect_timeout") from None
+        except httpx.ReadTimeout:
+            raise ProviderError("read_timeout") from None
+        except httpx.TimeoutException:
+            raise ProviderError("timeout") from None
+
+    def _read(self, operation, request):
+        try:
             deadline = monotonic() + 12
             with self._http.stream("POST", f"{API_ROOT}/{operation}", json=request) as response:
                 if response.is_redirect:
@@ -241,7 +274,9 @@ class KripiCardClient:
                     raise ProviderError("response")
                 buffer = bytearray()
                 for chunk in response.iter_bytes():
-                    if len(buffer) + len(chunk) > MAX_RESPONSE or monotonic() > deadline:
+                    if monotonic() > deadline:
+                        raise httpx.ReadTimeout("response deadline")
+                    if len(buffer) + len(chunk) > MAX_RESPONSE:
                         raise ProviderError("response")
                     buffer.extend(chunk)
                 result = json.loads(buffer, parse_float=Decimal)
@@ -249,7 +284,7 @@ class KripiCardClient:
                     raise ProviderError("rejected")
                 return result
         except httpx.TimeoutException:
-            raise ProviderError("timeout") from None
+            raise
         except (httpx.HTTPError, httpx.InvalidURL):
             raise ProviderError("network") from None
         except (ValueError, RecursionError):
