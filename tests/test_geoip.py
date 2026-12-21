@@ -85,6 +85,8 @@ def test_source_and_license_visible(qtbot, tmp_path):
 
 
 @pytest.mark.parametrize("code,region,city,expected", [
+    ("US", "Florida", "Sunrise", ("美国", "佛罗里达州", "森里斯")),
+    ("US", " FLORIDA ", "Miami", ("美国", "佛罗里达州", "迈阿密")),
     ("US", "Texas", "Dallas", ("美国", "德克萨斯州", "达拉斯")),
     ("GB", "England", "London", ("英国", "英格兰", "伦敦")),
     ("GB", " ENGLAND ", " london ", ("英国", "英格兰", "伦敦")),
@@ -93,3 +95,25 @@ def test_source_and_license_visible(qtbot, tmp_path):
 def test_country_specific_location_labels(code, region, city, expected):
     loc = parse_location(ip2_location_data(code, "", region, city), "", "fixture")
     assert (loc.country, loc.province, loc.city) == expected
+
+
+def test_all_us_states_have_distinct_chinese_names():
+    from proxy_manager.services.geo_names_zh import US_CITY_NAMES, USER_US_CITY_NAMES
+
+    states = (set(US_CITY_NAMES) | set(USER_US_CITY_NAMES)) - {"district of columbia"}
+    assert len(states) == 50
+    labels = set()
+    for state in states:
+        data = ip2_location_data("US", "United States", f" {state.upper()} ", "")
+        province = parse_location(data, "", "fixture").province
+        assert province.endswith("州"), state
+        labels.add(province)
+    assert len(labels) == 50
+
+
+def test_georgia_translation_stays_in_us_state_field():
+    data = ip2_location_data("US", "United States", "Georgia", "Atlanta")
+    assert parse_location(data, "", "fixture").province == "佐治亚州"
+    data = ip2_location_data("CA", "Canada", "Georgia", "Georgia")
+    loc = parse_location(data, "", "fixture")
+    assert (loc.province, loc.city) == ("州／省暂无中文名", "城市暂无中文名")
