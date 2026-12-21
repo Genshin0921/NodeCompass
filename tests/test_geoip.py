@@ -85,7 +85,7 @@ def test_source_and_license_visible(qtbot, tmp_path):
 
 
 @pytest.mark.parametrize("code,region,city,expected", [
-    ("US", "Florida", "Sunrise", ("美国", "佛罗里达州", "森里斯")),
+    ("US", "Florida", "Sunrise", ("美国", "佛罗里达州", "森赖斯")),
     ("US", " FLORIDA ", "Miami", ("美国", "佛罗里达州", "迈阿密")),
     ("US", "Texas", "Dallas", ("美国", "德克萨斯州", "达拉斯")),
     ("GB", "England", "London", ("英国", "英格兰", "伦敦")),

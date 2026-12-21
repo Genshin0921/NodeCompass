@@ -862,7 +862,7 @@ USER_US_CITY_NAMES = {
         "steinhatchee": "塞恩哈特奇",
         "sugarmill woods": "苏加尔米尔伍兹",
         "sumterville": "萨姆特维尔",
-        "sunrise": "森里斯",
+        "sunrise": "森赖斯",
         "sunshine ranches": "森欣兰切斯",
         "surfside": "苏尔弗赛德",
         "suwannee": "苏瓦尼",
