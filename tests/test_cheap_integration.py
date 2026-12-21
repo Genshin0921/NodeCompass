@@ -278,3 +278,32 @@ def test_http_only_and_hostname(qtbot, database, monkeypatch, connection):
     dialog.source.setCurrentText("Proxy-Cheap")
     dialog.saved_proxy.setCurrentIndex(1)
     assert dialog.draft().endpoint.protocol == "http" and dialog.port.value() == 8080
+
+
+def test_live_shape_sync_and_reject_partial_snapshot(database, monkeypatch):
+    from proxy_manager.ui.main_window import sync_error_label
+
+    repo, api = seed(database, monkeypatch)
+    service = SyncService(database)
+    api.rows = {"proxies": [ROW, dict(ROW, id=43)]}
+    assert service.run(KEYS).count == 2
+    assert api.calls == [("/proxies", None)]
+    row = repo.get_proxy(KEYS.profile_id, "42")
+    repo.save_annotation(row, "tag", "local")
+    for invalid in ({"proxies": None}, {"proxies": [ROW], "nextPage": 2},
+                    {"proxies": [ROW], "success": False}, {"proxies": []},
+                    {"proxies": [ROW, dict(ROW, id=43, connection={})]}):
+        api.rows = invalid
+        result = service.run(KEYS)
+        assert result.outcome == "failed"
+        assert "余额" not in sync_error_label(result.reason)
+        assert len(repo.list_proxies(KEYS.profile_id)) == 2
+        assert repo.get_proxy(KEYS.profile_id, "42").tag == "local"
+    assert repo.get_proxy(SELLER.profile_id, "42").tag == "ISP-4"
+
+
+@pytest.mark.parametrize("reason", ["cheap_response", "cheap_invalid_response"])
+def test_proxy_list_errors_are_not_balance_errors(reason):
+    from proxy_manager.ui.main_window import sync_error_label
+
+    assert "代理列表" in sync_error_label(reason)

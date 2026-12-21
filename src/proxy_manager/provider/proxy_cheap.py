@@ -80,6 +80,11 @@ class CheapClient:
                     raise ProviderError("coupon_rejected")
                 if body.get("error") or body.get("errors") or body.get("success") is False:
                     raise ProviderError("order_rejected")
+                # GET /proxies also returns an envelope. Do not accept a partial
+                # page as a complete replacement for the stored inventory.
+                if operation == "list" and set(body) in ({"proxies"}, {"proxies", "success"}):
+                    if body.get("success", True) is True:
+                        body = body["proxies"]
             if isinstance(body, list if operation == "list" else dict):
                 return body
         except httpx.TimeoutException:

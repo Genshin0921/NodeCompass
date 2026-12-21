@@ -60,6 +60,8 @@ SYNC_ERRORS = {
 def sync_error_label(reason: str | None) -> str:
     if reason and reason.startswith("cheap_"):
         code = reason.removeprefix("cheap_")
+        if code in {"response", "invalid_response"}:
+            return "Proxy-Cheap · 无法识别代理列表或代理字段格式"
         return "Proxy-Cheap · " + CHEAP_MESSAGES.get(code, {
             "empty_list": "未返回静态住宅代理，已保留旧列表",
             "duplicate_proxy_id": "代理 ID 重复",

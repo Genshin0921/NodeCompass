@@ -5,8 +5,8 @@
 [Setup]
 AppId={{6DDD4790-6A92-4BA2-B13D-5CFF231343FA}
 AppName=节点罗盘
-AppVersion=0.3.30
-VersionInfoVersion=0.3.30.2
+AppVersion=0.3.31
+VersionInfoVersion=0.3.31.0
 VersionInfoDescription=节点罗盘安装程序
 DefaultDirName={localappdata}\Programs\NodeCompass
 DefaultGroupName=节点罗盘
@@ -19,7 +19,7 @@ MinVersion=10.0
 UninstallDisplayName=节点罗盘
 UninstallDisplayIcon={app}\NodeCompass.exe
 SetupIconFile=..\src\proxy_manager\assets\app.ico
-OutputBaseFilename=NodeCompass-0.3.30-r3-Setup-win-x64
+OutputBaseFilename=NodeCompass-0.3.31-Setup-win-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -37,7 +37,7 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 
 [Messages]
 WelcomeLabel1=欢迎安装节点罗盘
-WelcomeLabel2=节点罗盘 0.3.30%n%n在一个工作区管理 ISP 代理、3X-UI、VPS 和虚拟卡。%n%n选择“下一步”检查安装位置和启动选项。
+WelcomeLabel2=节点罗盘 0.3.31%n%n在一个工作区管理 ISP 代理、3X-UI、VPS 和虚拟卡。%n%n选择“下一步”检查安装位置和启动选项。
 FinishedHeadingLabel=节点罗盘已安装
 FinishedLabel=你可以从开始菜单打开节点罗盘，或选择下方的启动选项。
 
