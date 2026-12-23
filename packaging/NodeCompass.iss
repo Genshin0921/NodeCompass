@@ -5,8 +5,8 @@
 [Setup]
 AppId={{6DDD4790-6A92-4BA2-B13D-5CFF231343FA}
 AppName=节点罗盘
-AppVersion=0.3.34
-VersionInfoVersion=0.3.34.0
+AppVersion=0.3.37
+VersionInfoVersion=0.3.37.0
 VersionInfoDescription=节点罗盘安装程序
 DefaultDirName={localappdata}\Programs\NodeCompass
 DefaultGroupName=节点罗盘
@@ -19,7 +19,7 @@ MinVersion=10.0
 UninstallDisplayName=节点罗盘
 UninstallDisplayIcon={app}\NodeCompass.exe
 SetupIconFile=..\src\proxy_manager\assets\app.ico
-OutputBaseFilename=NodeCompass-0.3.34-Setup-win-x64
+OutputBaseFilename=NodeCompass-0.3.37-Setup-win-x64
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -37,13 +37,13 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 
 [Messages]
 WelcomeLabel1=欢迎安装节点罗盘
-WelcomeLabel2=节点罗盘 0.3.34%n%n在一个工作区管理 ISP 代理、3X-UI、VPS 和虚拟卡。%n%n选择“下一步”检查安装位置和启动选项。
+WelcomeLabel2=节点罗盘 0.3.37%n%n在一个工作区管理 ISP 代理、3X-UI、VPS 和虚拟卡。%n%n选择“下一步”检查安装位置和启动选项。
 FinishedHeadingLabel=节点罗盘已安装
 FinishedLabel=你可以从开始菜单打开节点罗盘，或选择下方的启动选项。
 
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式："; Flags: unchecked
-Name: "autostart"; Description: "开机自启动（登录 Windows 后启动）"; GroupDescription: "启动选项："; Flags: unchecked
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式："
+Name: "autostart"; Description: "开机自启动（登录 Windows 后启动）"; GroupDescription: "启动选项："
 
 [Files]
 Source: "{#PayloadDir}\NodeCompass.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -54,7 +54,7 @@ Name: "{autoprograms}\节点罗盘"; Filename: "{app}\NodeCompass.exe"; WorkingD
 Name: "{autodesktop}\节点罗盘"; Filename: "{app}\NodeCompass.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\NodeCompass.exe"; Description: "启动节点罗盘"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent unchecked
+Filename: "{app}\NodeCompass.exe"; Description: "启动节点罗盘"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
 
 [Code]
 const

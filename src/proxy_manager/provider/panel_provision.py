@@ -234,14 +234,18 @@ def _save_template(credentials, template, session):
         raise PanelError("config_save")
 
 
-def _backup(directory, template):
+def _backup(directory, template, *, snapshot=None):
     try:
-        content = json.dumps({"xraySetting": template.config, "outboundTestUrl": template.test_url},
-                             ensure_ascii=False, allow_nan=False)
+        payload = {"xraySetting": template.config, "outboundTestUrl": template.test_url}
+        action = "create"
+        if snapshot is not None:
+            payload["snapshot"] = snapshot
+            action = "rename"
+        content = json.dumps(payload, ensure_ascii=False, allow_nan=False)
         encrypted = protect_password(content)
         folder = directory / "panel-config-backups"
         folder.mkdir(exist_ok=True)
-        with (folder / f"before-create-{uuid4().hex}.dpapi").open("xb") as stream:
+        with (folder / f"before-{action}-{uuid4().hex}.dpapi").open("xb") as stream:
             stream.write(encrypted)
             stream.flush()
             fsync(stream.fileno())
@@ -250,10 +254,14 @@ def _backup(directory, template):
 
 
 def _verify_route(credentials, draft, tag, session):
+    _verify_user_route(credentials, draft.name, draft.inbound.tag, tag, session)
+
+
+def _verify_user_route(credentials, name, inbound, tag, session):
     for ip in PROBES:
         context = {
             "ip": ip, "port": "443", "network": "tcp", "protocol": "tls",
-            "email": draft.name, "inboundTag": draft.inbound.tag,
+            "email": name, "inboundTag": inbound,
         }
         result = _read(lambda: panel_read(credentials, "xray/routeTest", session=session, data=context))
         if not isinstance(result, dict) or result.get("outboundTag") != tag:

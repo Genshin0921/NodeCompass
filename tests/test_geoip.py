@@ -59,7 +59,7 @@ def test_isp_display_filter_and_edit_role(qtbot):
                           port_http=None, port_socks=None)
     geo = SimpleNamespace(lookup=lambda _: Location("ok", country="美国", province="California", city="Example"))
     repo = SimpleNamespace(save_annotation=lambda *args: pytest.fail("unexpected write"),
-                           list_proxies=lambda _: [row])
+                           list_proxies=lambda profile: [row] if profile == "test" else [])
     page = ProxiesPage(ProxyQuery(repo), geo=geo)
     qtbot.addWidget(page)
     page.reload("test")

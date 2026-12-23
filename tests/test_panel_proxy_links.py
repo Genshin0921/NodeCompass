@@ -18,7 +18,7 @@ def test_both_pages_share_location_and_usage_without_guessing_ambiguous_ip(qtbot
     row = SimpleNamespace(address="8.8.8.8", region="原始备注", country="USA", tag="手工标签",
                           status="active", profile_id="profile", provider_id="p1", order_id=None, username=None,
                           port_http=None, port_socks=None, expires_on=None)
-    repo = SimpleNamespace(list_proxies=lambda _: [row], save_annotation=lambda *_: None)
+    repo = SimpleNamespace(list_proxies=lambda profile: [row] if profile == "profile" else [], save_annotation=lambda *_: None)
     isp = ProxiesPage(ProxyQuery(repo), geo=geo)
     panel = PanelInventory(geo=geo)
     qtbot.addWidget(isp)
@@ -54,7 +54,7 @@ def test_natural_tag_and_numeric_usage_sorts_put_unknown_last(qtbot):
                                port_http=None, port_socks=None, expires_on=None)
 
     rows = [proxy("unmatched", "1.1.1.1"), proxy("ten", "8.8.8.8"), proxy("two", "9.9.9.9")]
-    repo = SimpleNamespace(list_proxies=lambda _: rows, save_annotation=lambda *_: None)
+    repo = SimpleNamespace(list_proxies=lambda profile: rows if profile == "profile" else [], save_annotation=lambda *_: None)
     page = ProxiesPage(ProxyQuery(repo))
     qtbot.addWidget(page)
     page.reload("profile")

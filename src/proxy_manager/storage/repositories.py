@@ -1,3 +1,5 @@
+from datetime import date
+
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 
@@ -21,6 +23,43 @@ class Repository:
         )
         with self.database.sessions() as session:
             return list(session.scalars(statement))
+
+    def add_custom_proxy(self, row: Proxy) -> bool:
+        from proxy_manager.provider.proxy_cheap import CUSTOM_PROFILE
+
+        if row.profile_id != CUSTOM_PROFILE:
+            raise ValueError("invalid_profile")
+        with self.database.sessions.begin() as session:
+            existing = session.scalar(select(Proxy).where(
+                Proxy.expires_on >= date.today(),
+                Proxy.profile_id == CUSTOM_PROFILE, Proxy.address == row.address,
+                Proxy.port_http == row.port_http, Proxy.port_socks == row.port_socks,
+                Proxy.username == row.username,
+            ))
+            if existing:
+                return False
+            session.add(row)
+            session.add(Operation(happened_at=utc_now(), action="custom_add", outcome="success"))
+        return True
+
+    def change_custom_expiry(self, row, expiry):
+        from proxy_manager.provider.proxy_cheap import CUSTOM_PROFILE
+
+        if row.profile_id != CUSTOM_PROFILE or type(expiry) is not date:
+            return False
+        with self.database.sessions.begin() as session:
+            current = session.get(Proxy, (CUSTOM_PROFILE, row.provider_id))
+            if not current or current.expires_on != row.expires_on:
+                return False
+            if expiry >= date.today() and session.scalar(select(Proxy).where(
+                    Proxy.profile_id == CUSTOM_PROFILE, Proxy.provider_id != row.provider_id,
+                    Proxy.expires_on >= date.today(), Proxy.address == current.address,
+                    Proxy.port_http == current.port_http, Proxy.port_socks == current.port_socks,
+                    Proxy.username == current.username)):
+                return False
+            current.expires_on = expiry
+            session.add(Operation(happened_at=utc_now(), action="custom_expiry", outcome="success"))
+        return True
 
     def save_annotation(self, row: Proxy, field: str, value: str) -> ProxyAnnotation:
         if field not in {"region", "tag"}:

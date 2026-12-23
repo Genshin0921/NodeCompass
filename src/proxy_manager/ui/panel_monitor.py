@@ -88,7 +88,7 @@ class PanelMonitor(QWidget):
 
     def save(self):
         if self.inventory.creating_client:
-            self.settings_status.setText("正在创建客户端，请等待写入完成后再更改面板连接。")
+            self.settings_status.setText("正在更新客户端，请等待写入完成后再更改面板连接。")
             return
         if self.worker is not None:
             return
@@ -112,7 +112,7 @@ class PanelMonitor(QWidget):
 
     def remove(self):
         if self.inventory.creating_client:
-            self.settings_status.setText("正在创建客户端，请等待写入完成后再更改面板连接。")
+            self.settings_status.setText("正在更新客户端，请等待写入完成后再更改面板连接。")
             return
         if self.worker is not None:
             return

@@ -39,7 +39,12 @@ ROUTES = {
 }
 
 
+CUSTOM_PROFILE = "local:custom"
+
+
 def supplier(profile_id):
+    if profile_id == CUSTOM_PROFILE:
+        return "自定义代理"
     return "Proxy-Cheap" if (profile_id or "").startswith("cheap:") else "Proxy-Seller"
 
 

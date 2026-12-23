@@ -169,3 +169,20 @@ def test_recheck_and_transient_failures_keep_known_geo_until_conflicting_result(
     panel.geo_tick()
     assert panel.geo_result is None and received[-1] == {}
     assert "配置变化" in panel.table.item(0, ui.CITY_COLUMN).text()
+
+
+def test_partial_cache_is_timestamped_and_bound_to_identity(qtbot, monkeypatch):
+    panel = ui.PanelInventory(geo=SimpleNamespace(lookup=lambda _: Location("ok", city="纽约市")))
+    qtbot.addWidget(panel)
+    now = [1700000000]
+    monkeypatch.setattr(ui, "time", lambda: now[0])
+    user = PanelClient("fixture", record_id=8)
+    panel.remember_regions(Result("ok", {8: Finding("located", "8.8.8.8")}, {8: user.name}))
+    now[0] += 90
+    panel.geo_result = Result("ok", {8: Finding("route_timeout")}, {8: user.name})
+    panel.remember_regions(panel.geo_result)
+    fields, tip = panel.geo_display(user)
+    assert fields[2] == "纽约市（缓存）" and "接口超时" in tip and ui.local_stamp(1700000000) in tip
+    assert panel.geo_display(PanelClient("other", record_id=8))[0][2] == "路由接口超时"
+    panel.invalidate_geo()
+    assert not panel.geo_cache

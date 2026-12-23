@@ -197,7 +197,9 @@ def test_proxy_source_autofills_selected_protocol_and_restores_manual_entry(qtbo
     form = AddPanelClientDialog(None, (DRAFT.inbound,), (socks_only, saved))
     qtbot.addWidget(form)
     form.show()
-    assert form.source.count() == 3
+    assert [form.source.itemText(i) for i in range(form.source.count())] == [
+        "手动输入", "Proxy-Seller", "Proxy-Cheap", "自定义代理",
+    ]
     assert form.port.value() == 1080 and not form.saved_proxy.isVisible()
     form.host.setText("192.0.2.9")
     form.port.setValue(9090)

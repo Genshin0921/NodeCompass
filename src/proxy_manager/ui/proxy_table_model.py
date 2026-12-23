@@ -33,11 +33,14 @@ class ProxyTableModel(QAbstractTableModel):
         self.geo = geo
         self.panel_links = {}
         self.seller_addresses = set()
+        self.ambiguous_custom_addresses = set()
 
     def labels(self, row):
         return proxy_location_fields(row, self.geo)
 
     def panel_link(self, row):
+        if supplier(row.profile_id) == "自定义代理" and row.address in self.ambiguous_custom_addresses:
+            return None
         if supplier(row.profile_id) == "Proxy-Cheap" and row.address in self.seller_addresses:
             return None
         return self.panel_links.get(str(normalize_ip(row.address)))

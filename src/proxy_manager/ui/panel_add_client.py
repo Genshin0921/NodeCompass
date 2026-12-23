@@ -1,3 +1,5 @@
+from datetime import date
+
 from .sheets import GlassDialog
 from PySide6.QtWidgets import (
     QComboBox, QDialogButtonBox, QFormLayout, QLineEdit, QSpinBox,
@@ -36,6 +38,7 @@ class AddPanelClientDialog(GlassDialog):
         self.source.addItem("手动输入", "manual")
         self.source.addItem("Proxy-Seller", "proxyseller")
         self.source.addItem("Proxy-Cheap", "cheap")
+        self.source.addItem("自定义代理", "custom")
         self.proxies = sorted(proxies, key=lambda item: natural_key(item.tag or item.address))
         self.saved_proxy = QComboBox()
         self.proxy_help = plain()
@@ -98,16 +101,24 @@ class AddPanelClientDialog(GlassDialog):
     def change_source(self):
         self.saved_proxy.blockSignals(True)
         self.saved_proxy.clear()
-        self.saved_proxy.addItem("请选择已同步的节点", None)
+        custom = self.source.currentData() == "custom"
+        self.protocol.setEnabled(not custom)
+        self.saved_proxy.addItem("请选择自定义代理" if custom else "请选择已同步的节点", None)
         for row in self.proxies:
             if supplier(getattr(row, "profile_id", None)) == self.source.currentText():
-                self.saved_proxy.addItem(f"{row.tag or '未设标签'} · {row.address}", row)
+                if custom:
+                    protocol = "SOCKS5" if row.port_socks else "HTTP"
+                    host = f"[{row.address}]" if ":" in row.address else row.address
+                    label = f"{host}:{row.port_socks or row.port_http} · {protocol} · {row.username} · {row.expires_on} 到期"
+                    self.saved_proxy.addItem(label, row)
+                else:
+                    self.saved_proxy.addItem(f"{row.tag or '未设标签'} · {row.address}", row)
         self.saved_proxy.blockSignals(False)
         self.update_proxy()
 
     def select_proxy(self):
         row = self.saved_proxy.currentData()
-        if self.source.currentData() == "cheap" and row is not None:
+        if self.source.currentData() in ("cheap", "custom") and row is not None:
             if bool(row.port_socks) != bool(row.port_http):
                 self.protocol.setCurrentIndex(self.protocol.findData("socks" if row.port_socks else "http"))
         self.update_proxy()
@@ -136,10 +147,17 @@ class AddPanelClientDialog(GlassDialog):
         row = self.saved_proxy.currentData()
         self.fill_proxy("", 0, "", "")
         if row is None:
+            if self.source.currentData() == "custom":
+                self.proxy_help.setText("请选择自定义代理。" if self.saved_proxy.count() > 1
+                                        else "请先在 ISP 代理页面添加自定义代理。")
+                return
             self.proxy_help.setText("请选择已同步的节点。" if self.saved_proxy.count() > 1
                                     else "请先在 ISP 代理页面同步对应厂商。")
             return
 
+        if self.source.currentData() == "custom" and row.expires_on < date.today():
+            self.proxy_help.setText("此代理已到期，请选择其他代理。")
+            return
         if self.source.currentData() == "cheap" and row.status != "active":
             self.proxy_help.setText("此节点尚未激活，请分配完成后重新同步。")
             return
@@ -147,6 +165,9 @@ class AddPanelClientDialog(GlassDialog):
         try:
             endpoint = ProxyEndpoint.from_saved(row, protocol)
         except PanelError:
+            if self.source.currentData() == "custom":
+                self.proxy_help.setText("无法解密自定义代理密码，请检查本机账户。")
+                return
             self.proxy_help.setText("无法解密此节点的密码。请重新同步，或改用手动输入。")
             return
         valid_port = type(endpoint.port) is int and 1 <= endpoint.port <= 65535
@@ -173,6 +194,8 @@ class AddPanelClientDialog(GlassDialog):
             endpoint = ProxyEndpoint(self.protocol.currentData(), self.host.text().strip(), self.port.value(),
                                      self.username.text(), self.password.text())
         else:
+            if self.source.currentData() == "custom":
+                self.update_proxy()
             endpoint = self.saved_endpoint
             if endpoint is None:
                 raise PanelError("proxy_input")

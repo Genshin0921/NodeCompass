@@ -49,6 +49,8 @@ def scenario():
             assert form["ip"][0] in {"8.8.8.8", "1.1.1.1"} and "domain" not in form
             assert form["inboundTag"] == ["test-in"]
             n = users.index(form["email"][0]) + 1
+            if n == getattr(options, "slow", None):
+                raise httpx.ReadTimeout("fixture")
             if n == 23:
                 new_votes += 1
             matched = n <= 22 or options.live_new and (not options.live_flaps or new_votes <= 2)
@@ -166,3 +168,59 @@ def test_rpc_white_list_rejects_before_access(path):
 def test_route_rejects_arbitrary_context():
     with pytest.raises(ReadError, match="route_context_not_allowed"):
         panel_read(None, "xray/routeTest", data={"domain": "example.test"})
+
+
+def test_partial_timeout_keeps_other_confirmed_rows(scenario):
+    run, options, _ = scenario
+    options.slow = 3
+    result = run()
+    assert result.status == "ok" and result.rows[3].status == "route_timeout"
+    assert sum(row.status == "located" for row in result.rows.values()) == 21
+    options.changed = True
+    assert run().status == "changed"
+
+
+def test_bounded_route_concurrency_and_cleanup():
+    from threading import Barrier, Lock, enumerate as threads
+    from time import monotonic
+    from proxy_manager.services.panel_geo import _route_votes, inspection_budget
+
+    barrier, lock = Barrier(4), Lock()
+    active = peak = total = 0
+
+    def read(path, *, data):
+        nonlocal active, peak, total
+        with lock:
+            total += 1
+            first = total <= 4
+            active += 1
+            peak = max(peak, active)
+        if first:
+            barrier.wait(timeout=4)
+        with lock:
+            active -= 1
+        return {"matched": True, "outboundTag": data["email"]}
+
+    requests = {i: (f"user-{i}", "entry") for i in range(50)}
+    assert 65 < inspection_budget(50) < inspection_budget(200) <= 300
+    votes = _route_votes(read, requests, monotonic() + inspection_budget(50))
+    assert votes == {i: {f"user-{i}"} for i in requests}
+    assert peak == 4 and total == 100 and active == 0
+    assert not any(t.name.startswith("panel-route") for t in threads())
+    assert set(_route_votes(read, requests, monotonic() - 1).values()) == {"budget"}
+    assert total == 100
+
+
+@pytest.mark.parametrize("reason", ["auth", "rate", "cancelled", "deadline"])
+def test_fatal_probe_errors_stop_queued_tasks(reason):
+    from time import monotonic
+    from proxy_manager.services.panel_geo import _route_votes
+    calls = []
+
+    def fail(*args, **kwargs):
+        calls.append(1)
+        raise ReadError(reason)
+
+    with pytest.raises(ReadError, match=reason):
+        _route_votes(fail, {i: (str(i), "in") for i in range(50)}, monotonic() + 10)
+    assert 1 <= len(calls) <= 4

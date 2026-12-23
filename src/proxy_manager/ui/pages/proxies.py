@@ -1,10 +1,13 @@
+from collections import Counter
+from datetime import date
+
 from PySide6.QtCore import QModelIndex, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTableView, QVBoxLayout, QWidget,
 )
 
-from proxy_manager.provider.proxy_cheap import supplier
+from proxy_manager.provider.proxy_cheap import CUSTOM_PROFILE, supplier
 from proxy_manager.display_labels import natural_key, status_label
 from proxy_manager.services.proxy_query import ProxyQuery
 from proxy_manager.storage.models import Proxy
@@ -15,6 +18,8 @@ from proxy_manager.ui.proxy_table_model import EDITABLE_COLUMNS, EXPIRY_COLUMN, 
 class ProxiesPage(QWidget):
     sync_requested = Signal()
     purchase_requested = Signal()
+    custom_requested = Signal()
+    expiry_changed = Signal()
     cancel_requested = Signal()
     export_requested = Signal()
     annotation_status = Signal(str)
@@ -31,12 +36,13 @@ class ProxiesPage(QWidget):
         self.search = QLineEdit(placeholderText="搜索 IP、国家、州/省、城市、标签等")
         self.vendor = QComboBox()
         self.vendor.addItem("全部厂商", "")
-        for name in ("Proxy-Seller", "Proxy-Cheap"):
+        for name in ("Proxy-Seller", "Proxy-Cheap", "自定义代理"):
             self.vendor.addItem(name, name)
         self.country = QComboBox()
         self.status = QComboBox()
         self.sync_button = QPushButton("同步代理")
         self.purchase_button = QPushButton("购买 ISP 代理")
+        self.custom_button = QPushButton("添加自定义代理")
         self.cancel_button = QPushButton("取消同步")
         self.detail_button = QPushButton("查看详情")
         self.busy = False
@@ -79,6 +85,7 @@ class ProxiesPage(QWidget):
             self.actions.addWidget(button)
         self.actions.addStretch()
         self.actions.addWidget(self.purchase_button)
+        self.actions.addWidget(self.custom_button)
         self.setProperty("role", "surface")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         layout = QVBoxLayout(self)
@@ -93,6 +100,7 @@ class ProxiesPage(QWidget):
         self.status.currentIndexChanged.connect(self.apply_filters)
         self.sync_button.clicked.connect(self.sync_requested)
         self.purchase_button.clicked.connect(self.purchase_requested)
+        self.custom_button.clicked.connect(self.custom_requested)
         self.cancel_button.clicked.connect(self.cancel_requested)
         self.detail_button.clicked.connect(self.open_details)
         self.export_button.clicked.connect(self.export_requested)
@@ -101,6 +109,13 @@ class ProxiesPage(QWidget):
 
     def reload(self, profile_id: str | None, cheap_profile=None) -> None:
         self.all_rows = self.query.load(profile_id) + self.query.load(cheap_profile)
+        custom = self.query.load(CUSTOM_PROFILE)
+        for row in custom:
+            if row.expires_on and row.expires_on < date.today():
+                row.status = "expired"
+        self.all_rows.extend(custom)
+        counts = Counter(row.address for row in self.all_rows)
+        self.model.ambiguous_custom_addresses = {row.address for row in custom if counts[row.address] > 1}
         self.model.seller_addresses = {row.address for row in self.all_rows if row.profile_id == profile_id}
         self.refresh_country_choices()
         self._facet(self.status, "全部状态", {status_label(row.status) for row in self.all_rows})
@@ -189,10 +204,14 @@ class ProxiesPage(QWidget):
     def open_details(self) -> None:
         row = self.selected_proxy()
         if row is not None:
-            ProxyDetailsDialog(row, self, geo=self.geo).exec()
+            dialog = ProxyDetailsDialog(row, self, geo=self.geo, repository=self.query.repository)
+            if dialog.exec():
+                self.expiry_changed.emit()
+            dialog.deleteLater()
 
     def set_busy(self, busy: bool, has_key: bool, cancellable: bool) -> None:
         self.busy = busy
+        self.custom_button.setEnabled(not busy)
         self.vendor.setEnabled(not busy)
         self.purchase_button.setEnabled(has_key and not busy)
         self.model.editable = not busy

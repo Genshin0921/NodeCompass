@@ -25,7 +25,7 @@ def _spreadsheet_text(value: str | None) -> str:
 
 def _csv(handle: TextIO, rows: list[Proxy]) -> None:
     writer = csv.writer(handle)
-    include_vendor = any(supplier(row.profile_id) == "Proxy-Cheap" for row in rows)
+    include_vendor = any(supplier(row.profile_id) != "Proxy-Seller" for row in rows)
     writer.writerow(CSV_FIELDS + (("supplier",) if include_vendor else ()))
     for row in rows:
         writer.writerow((

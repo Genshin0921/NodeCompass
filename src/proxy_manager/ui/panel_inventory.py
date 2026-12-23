@@ -10,14 +10,15 @@ from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPixmap, QShor
 from .sheets import GlassDialog
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel,
-    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QLineEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from proxy_manager.display_labels import natural_key
 from proxy_manager.provider.panel_client import PanelError, fetch_all_clients, fetch_subscription_url
+from proxy_manager.provider.panel_rename import check_names, rename_client
 from proxy_manager.provider.panel_provision import ProvisionError, ProvisionedClient, fetch_inbounds, provision_client
 from proxy_manager.services.geoip import SOURCE
-from proxy_manager.services.panel_geo import Result, inspect_panel, record_ids
+from proxy_manager.services.panel_geo import ROUTE_FAILURES, Result, inspect_panel, record_ids
 from proxy_manager.services.panel_proxy_links import LIVE_ROUTE_NOTE, is_relay_client, unique_proxy_links
 from .panel_add_client import AddPanelClientDialog
 from .vps_views import local_stamp, plain
@@ -28,6 +29,7 @@ from .cards import BYTES_PER_DISPLAY_GB
 CLIENT_INTERVAL_MS = 5000
 GEO_RETRY_INTERVAL = 60
 GEO_STATES = {
+    "route_timeout": "路由接口超时", "route_failed": "路由查询失败", "budget": "本轮核对超时",
     "default_direct": "默认直连", "direct": "直连", "blocked": "阻断",
     "ambiguous": "出口不确定", "domain": "域名待确认", "nonpublic": "非公网地址",
     "ssh_unavailable": "暂不可用 · SSH 未配置或指纹未确认", "changed": "配置变化，等待重新核对",
@@ -158,6 +160,8 @@ class PanelInventory(QWidget):
         self.ssh_context = ssh_context
         self.geo_wait_for_clients = False
         self.geo_worker = None
+        self.geo_cache = {}
+        self.geo_stamp = None
         self.geo_cancel = None
         self.geo_result = None
         self.geo_pending = True
@@ -182,6 +186,7 @@ class PanelInventory(QWidget):
         self.closing = False
         self.client_paused = False
         self.refresh = QPushButton("刷新客户端")
+        self.rename_button = QPushButton("重命名客户端")
         self.add_client = QPushButton("添加客户端")
         self.create_status = plain()
         self.create_status.setWordWrap(True)
@@ -213,7 +218,7 @@ class PanelInventory(QWidget):
         title.setProperty("role", "sectionTitle")
         actions.addWidget(title)
         actions.addStretch()
-        for button in (self.refresh, self.subscription, self.add_client):
+        for button in (self.refresh, self.subscription, self.rename_button, self.add_client):
             actions.addWidget(button)
         layout = QVBoxLayout(self)
         layout.addLayout(actions)
@@ -241,6 +246,7 @@ class PanelInventory(QWidget):
         self.geo_timer = QTimer(self, interval=500)
         self.geo_timer.timeout.connect(self.geo_tick)
         self.refresh.clicked.connect(self.refresh_clients)
+        self.rename_button.clicked.connect(self.prepare_rename)
         self.add_client.clicked.connect(self.prepare_create)
         self.previous.clicked.connect(lambda: self.change_page(-1))
         self.next.clicked.connect(lambda: self.change_page(1))
@@ -282,6 +288,8 @@ class PanelInventory(QWidget):
             self.provisioning is not None and self.job is None and self.credentials is not None
             and self.create_dialog is None and not self.closing
         )
+        self.rename_button.setEnabled(self.add_client.isEnabled() and self.selected_row() is not None
+                                      and self.dialog is None)
         self.previous.setEnabled(self.page > 1)
         self.next.setEnabled(self.data is not None and self.page * self.data.page_size < self.data.total)
         self.subscription.setEnabled(
@@ -306,7 +314,71 @@ class PanelInventory(QWidget):
 
     @property
     def creating_client(self):
-        return self.job is not None and self.job[1] == "create"
+        return self.job is not None and self.job[1] in ("create", "rename")
+
+    def prepare_rename(self):
+        index = self.selected_row()
+        if index is None or not self.rename_button.isEnabled():
+            return
+        client = self.visible_rows[index]
+        credentials = self.credentials
+        directory, _ = self.provisioning
+        dialog = self.create_dialog = GlassDialog(self, "重命名客户端", "添加", 460)
+        dialog.body.addWidget(plain(f"当前名称  {client.name}"))
+        dialog.body.addWidget(plain("新名称"))
+        dialog.name = QLineEdit(client.name)
+        dialog.name.selectAll()
+        dialog.body.addWidget(dialog.name)
+        hint = plain("将同步修改专属出站和路由，保留订阅与流量。应用配置可能导致短暂重连。请勿同时编辑面板。")
+        hint.setWordWrap(True)
+        hint.setProperty("role", "notice")
+        dialog.body.addWidget(hint)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        dialog.submit = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        dialog.submit.setText("确认重命名")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        buttons.rejected.connect(dialog.reject)
+        dialog.footer.addWidget(buttons)
+
+        def submit():
+            if self.job or self.closing or self.credentials != credentials:
+                return
+            new = dialog.name.text().strip()
+            try:
+                check_names(client.name, new)
+            except PanelError:
+                hint.setText("请使用不同的新名称，限 1–80 位英文字母、数字或 . _ @ + -，以字母或数字开头。")
+                return
+            self.create_status.setText("正在备份并核对客户端、出站及路由…")
+            self.start_job("rename", lambda: rename_client(credentials, client, new, directory))
+            dialog.accept()
+
+        buttons.accepted.connect(submit)
+        dialog.finished.connect(self.create_dialog_closed)
+        dialog.finish_design(dialog.submit)
+        self.client_timer.stop()
+        dialog.open()
+        self.update_buttons()
+
+    def finish_rename(self, worker):
+        messages = {
+            "rename_conflict": "新名称已被客户端、流量记录、出站或路由占用，请换一个名称。",
+            "rename_route": "无法确认唯一专属代理出站和路由，未修改。请检查共享规则或复杂分流。",
+            "rename_identity": "请刷新客户端。仅支持绑定单个本机入站且有订阅标识的客户端。",
+            "rename_stats": "无法核实原有流量，未执行改名。",
+            "panel_version": "当前仅支持 3X-UI 3.7.0 改名。",
+            "backup": "加密备份失败，未执行改名。",
+            "config_changed": "配置已变化，未执行改名。",
+            "rename_reverted": "改名未完成，已核对恢复原出站和路由。",
+            "rename_traffic_review": "改名后流量未通过核对，保留新旧名称路由。请在面板核对，勿重复提交。",
+        }
+        if worker.result is True:
+            message = "已重命名并同步出站和路由，订阅标识和流量已核对。"
+        else:
+            message = messages.get(worker.result, "重命名结果未确认。请核对面板客户端、出站及路由，勿重复提交。")
+        self.create_status.setText(message)
+        if not self.closing:
+            self.refresh_clients()
 
     def prepare_create(self):
         if not self.add_client.isEnabled():
@@ -334,7 +406,8 @@ class PanelInventory(QWidget):
     def create_dialog_closed(self, *_):
         dialog, self.create_dialog = self.create_dialog, None
         if dialog is not None:
-            dialog.clear_secrets()
+            if isinstance(dialog, AddPanelClientDialog):
+                dialog.clear_secrets()
             dialog.deleteLater()
         self.update_buttons()
         self.schedule()
@@ -537,7 +610,12 @@ class PanelInventory(QWidget):
             self.status.setText(f"共 {self.data.total} 条 · 第 {self.page} / {pages} 页 · 更新于 {local_stamp(self.stamp)}")
         self.update_buttons()
         cached = f"{self.geo_message} · 暂显示上次核对结果" if self.geo_result and self.geo_message else ""
-        self.geo_status.setText(cached or self.geo_message or "配置代理地区已核对")
+        failed = self.failed_regions()
+        if failed and not self.geo_message:
+            reused = len(failed & self.geo_cache.keys())
+            cached = f"{len(failed)} 个节点未核实，{reused} 个暂显示上次地区，稍后自动重试"
+        stamp = f" · 核对时间 {local_stamp(self.geo_stamp)}" if self.geo_stamp else ""
+        self.geo_status.setText((cached or self.geo_message or "配置代理地区已核对") + stamp)
         self.proxy_links_changed.emit(unique_proxy_links(
             self.data, self.geo_result, self.usage_display, self.total_bytes, verification_note=cached))
 
@@ -603,6 +681,8 @@ class PanelInventory(QWidget):
                 self.finish_clients(worker)
             elif kind == "prepare_create":
                 self.show_create_dialog(worker)
+            elif kind == "rename":
+                self.finish_rename(worker)
             elif kind == "create":
                 self.finish_create(worker)
             elif self.dialog is kind:
@@ -666,6 +746,8 @@ class PanelInventory(QWidget):
     def invalidate_geo(self):
         if self.geo_cancel is not None:
             self.geo_cancel.set()
+        self.geo_cache.clear()
+        self.geo_stamp = None
         self.geo_expected = self.geo_result = None
         self.geo_pending = True
         self.geo_retry_at = 0
@@ -676,6 +758,20 @@ class PanelInventory(QWidget):
     def repaint_geo(self):
         if self.data is not None:
             self.render()
+
+    def failed_regions(self):
+        if not self.geo_result:
+            return set()
+        return {i for i, row in self.geo_result.rows.items() if row.status in ROUTE_FAILURES}
+
+    def remember_regions(self, result):
+        # Cached locations are display-only. Never promote them into a fresh ISP link.
+        self.geo_stamp = time()
+        for ident, row in result.rows.items():
+            if row.ip:
+                self.geo_cache[ident] = result.users[ident], row, self.geo_stamp
+            elif row.status not in ROUTE_FAILURES:
+                self.geo_cache.pop(ident, None)
 
     def geo_tick(self):
         visible = self.tracking_visible()
@@ -694,7 +790,8 @@ class PanelInventory(QWidget):
                 if confirmed is not None:
                     self.data = confirmed
                     self.geo_result = result
-                    self.geo_pending = any(
+                    self.remember_regions(result)
+                    self.geo_pending = bool(self.failed_regions()) or any(
                         finding.status in {"ambiguous", "default_direct", "direct"}
                         and not is_relay_client(result.users[ident])
                         for ident, finding in result.rows.items()
@@ -706,7 +803,10 @@ class PanelInventory(QWidget):
                     unavailable = {
                         "ssh_host_key_changed": "暂不可用 · SSH 主机指纹不匹配",
                         "snapshot_unavailable": "暂不可用 · 无法核对 Xray 运行配置",
-                        "cancelled": "暂不可用 · 核对出站超时",
+                        "cancelled": "本轮核对已取消",
+                        "deadline": "暂不可用 · 整体核对超时",
+                        "route_failed": "暂不可用 · 路由查询失败",
+                        "rate": "面板限流，稍后重试",
                         "timeout": "暂不可用 · 3X-UI 路由接口超时",
                         "auth": "暂不可用 · 面板拒绝读取路由",
                         "shape_or_credentials": "暂不可用 · 配置格式或凭证读取失败",
@@ -717,6 +817,8 @@ class PanelInventory(QWidget):
                             or diagnostic in {"ssh_host_key_changed", "auth", "path", "redirect"}):
                         # Conflicting evidence makes the previous association unusable.
                         self.geo_result = None
+                        self.geo_cache.clear()
+                        self.geo_stamp = None
                     if getattr(result, "status", None) in {"ok", "changed"}:
                         self.geo_message = GEO_STATES["changed"]
                     self.geo_retry_at = monotonic() + GEO_RETRY_INTERVAL
@@ -752,6 +854,13 @@ class PanelInventory(QWidget):
             return ("—", "—", client.comment or "—"), None
         match = self.geo_result.rows.get(client.record_id) if self.geo_result else None
         detail = []
+        previous = self.geo_cache.get(client.record_id)
+        cached = bool(match and match.status in ROUTE_FAILURES and previous and previous[0] == client.name)
+        if cached:
+            detail.append(f"{GEO_STATES[match.status]} · 暂显示上次核对结果")
+            match = previous[1]
+        if match and match.ip and previous and previous[0] == client.name:
+            detail.append(f"上次核对时间：{local_stamp(previous[2])}")
         if match is None:
             locations = ("—", "—", self.geo_message)
         elif match.ip:
@@ -763,6 +872,8 @@ class PanelInventory(QWidget):
                            f"数据库版本：{loc.version or '—'}", f"配置代理 IP：{match.ip}"))
         else:
             locations = ("—", "—", GEO_STATES.get(match.status, "暂不可用"))
+        if cached:
+            locations = (*locations[:2], locations[2] + "（缓存）")
         if match and match.conditional:
             detail.append("存在条件分流")
         if match and match.live_only:

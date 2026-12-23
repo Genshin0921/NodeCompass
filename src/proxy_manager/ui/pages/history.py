@@ -14,6 +14,8 @@ ACTION_LABELS = {
     "sync": "同步 Proxyseller", "export": "导出 ISP 代理",
     "cheap_sync": "同步 Proxy-Cheap", "cheap_purchase": "购买 Proxy-Cheap ISP 代理",
     "key_save": "保存 API Key", "key_delete": "移除 API Key",
+    "custom_expiry": "修改自定义代理到期日",
+    "custom_add": "添加自定义代理",
     "annotation_edit": "编辑地区或标签",
     "isp_purchase": "购买 Proxyseller ISP 代理",
 }

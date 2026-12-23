@@ -1,4 +1,6 @@
 """Read-only Xray routing evidence. No data-plane traffic or DNS queries."""
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from dataclasses import dataclass, field, replace
 import json
 import re
@@ -201,18 +203,58 @@ def _snapshot(client):
     return snapshot
 
 
+ROUTE_WORKERS = 4
+ROUTE_FAILURES = {"route_timeout", "route_failed", "budget"}
+
+
+def inspection_budget(count):
+    # Allow two probes per client, plus rechecks of live-only routes.
+    waves = (count + ROUTE_WORKERS - 1) // ROUTE_WORKERS
+    return min(300, 65 + 5 * waves)
+
+
+def _route_votes(read, requests, deadline):
+    # One job per client keeps its probes sequential and bounds panel load.
+    abort = Event()
+
+    def probe(pair):
+        user, tag = pair
+        votes = set()
+        for ip in PROBES:
+            if abort.is_set():
+                return "route_failed"
+            if monotonic() >= deadline:
+                return "budget"
+            try:
+                votes.add(route_decision(read, ip, user, tag))
+            except (PanelError, ReadError) as error:
+                if str(error) in {"auth", "rate", "redirect", "path", "cancelled", "deadline"}:
+                    abort.set()
+                    raise
+                return "route_timeout" if str(error) == "timeout" else "route_failed"
+        return votes
+
+    with ThreadPoolExecutor(max_workers=ROUTE_WORKERS, thread_name_prefix="panel-route") as pool:
+        return dict(zip(requests, pool.map(probe, requests.values()), strict=True))
+
+
 def inspect_panel(credential, profile, pin, cancel, *, ssh_factory=SshClient, transport=None, read_auth=ssh_auth):
     """Fail closed: a failed/changed refresh returns no old mappings."""
     if pin is None or not profile.endpoint:
         return Result("ssh_unavailable")
     if cancel.is_set():
-        return Result("unavailable")
+        return Result("unavailable", diagnostic="cancelled")
     client = ssh_factory(profile.endpoint)
     session = httpx.Client(timeout=5, verify=True, follow_redirects=False, trust_env=False, transport=transport)
-    stop = monotonic() + 65
+    started = monotonic()
+    stop = started + 65
+
     def check():
-        if cancel.is_set() or monotonic() >= stop:
+        if cancel.is_set():
             raise ReadError("cancelled")
+        if monotonic() >= stop:
+            raise ReadError("deadline")
+
     def read(path, **kwargs):
         check()
         return panel_read(credential, path, session=session, **kwargs)
@@ -223,6 +265,11 @@ def inspect_panel(credential, profile, pin, cancel, *, ssh_factory=SshClient, tr
         live, disk = _outbounds(before["runtime"]), _outbounds(before["disk"])
         default_tag = before["disk"][0][0] if disk else None
         clients = inventory(read)
+        stop = started + inspection_budget(len(clients))
+        # Leave time to reconcile the roster and both SSH snapshots.
+        route_deadline = stop - 20
+        tasks = {}
+        plans = {}
         findings = {}
         live_checks = {}
         for ident, (user, tags) in clients.items():
@@ -235,7 +282,14 @@ def inspect_panel(credential, profile, pin, cancel, *, ssh_factory=SshClient, tr
             if expected == "ambiguous":
                 findings[ident] = Finding("ambiguous", conditional=True)
                 continue
-            votes = {route_decision(read, ip, user, tag) for ip in PROBES}
+            tasks[ident] = user, tag
+            plans[ident] = expected, conditional
+        for ident, votes in _route_votes(read, tasks, route_deadline).items():
+            if isinstance(votes, str):
+                findings[ident] = Finding(votes)
+                continue
+            user, tag = tasks[ident]
+            expected, conditional = plans[ident]
             if votes != {expected}:
                 # The running core can gain per-client routes after startup.
                 # Accept only a consistent live decision with a known, simple
@@ -257,12 +311,21 @@ def inspect_panel(credential, profile, pin, cancel, *, ssh_factory=SshClient, tr
                 findings[ident] = replace(classify(live.get(expected), conditional), outbound_tag=expected)
         again = inventory(read)
         check()
-        for ident, (user, inbound, selected) in live_checks.items():
-            if {route_decision(read, ip, user, inbound) for ip in PROBES} != {selected}:
+        rechecks = {ident: (user, inbound) for ident, (user, inbound, _) in live_checks.items()}
+        for ident, votes in _route_votes(read, rechecks, route_deadline).items():
+            if isinstance(votes, str):
+                findings[ident] = Finding(votes)
+            elif votes != {live_checks[ident][2]}:
                 findings[ident] = Finding("ambiguous", conditional=True)
         second = _snapshot(client)
         check()
-        return reconcile(before, second, clients, again, findings)
+        result = reconcile(before, second, clients, again, findings)
+        failures = {f.status for f in findings.values() if f.status in ROUTE_FAILURES}
+        if result.status == "ok" and failures and not any(f.ip for f in findings.values()) and all(
+                findings[i].status in ROUTE_FAILURES for i in tasks):
+            reason = "deadline" if "budget" in failures else "timeout" if "route_timeout" in failures else "route_failed"
+            return Result("unavailable", diagnostic=reason)
+        return result
     except (ReadError, PanelError, SshError) as error:
         return Result("unavailable", diagnostic=str(error))
     except Exception:

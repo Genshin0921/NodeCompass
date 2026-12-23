@@ -156,6 +156,8 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.workspace)
         self.proxies.vendor.currentIndexChanged.connect(self.update_buttons)
         self.proxies.sync_requested.connect(self.start_sync)
+        self.proxies.expiry_changed.connect(self.reload)
+        self.proxies.custom_requested.connect(self.open_custom_proxy)
         self.proxies.purchase_requested.connect(self.open_isp_purchase)
         self.proxies.cancel_requested.connect(self.cancel_sync)
         self.proxies.export_requested.connect(self.start_export)
@@ -192,6 +194,15 @@ class MainWindow(QMainWindow):
     def refresh_geo(self) -> None:
         self.proxies.refresh_geo()
         self.panel.inventory.repaint_geo()
+
+    def open_custom_proxy(self):
+        from .custom_proxy import CustomProxyDialog
+
+        dialog = CustomProxyDialog(self, self.repository)
+        if dialog.exec():
+            self.reload()
+            self.statusBar().showMessage("自定义代理已保存，可在 3X-UI 添加客户端时选择。")
+        dialog.deleteLater()
 
     def panel_proxy_choices(self):
         return list(self.proxies.all_rows)
