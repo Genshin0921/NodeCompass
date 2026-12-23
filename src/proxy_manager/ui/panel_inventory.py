@@ -18,6 +18,7 @@ from proxy_manager.provider.panel_client import PanelError, fetch_all_clients, f
 from proxy_manager.provider.panel_rename import check_names, rename_client
 from proxy_manager.provider.panel_provision import ProvisionError, ProvisionedClient, fetch_inbounds, provision_client
 from proxy_manager.services.geoip import SOURCE
+from proxy_manager.services.route_cache import RouteCache
 from proxy_manager.services.panel_geo import ROUTE_FAILURES, Result, inspect_panel, record_ids
 from proxy_manager.services.panel_proxy_links import LIVE_ROUTE_NOTE, is_relay_client, unique_proxy_links
 from .panel_add_client import AddPanelClientDialog
@@ -29,6 +30,8 @@ from .cards import BYTES_PER_DISPLAY_GB
 CLIENT_INTERVAL_MS = 5000
 GEO_RETRY_INTERVAL = 60
 GEO_STATES = {
+    "conflict": "面板与运行路由不一致",
+    "pending": "正在核对…",
     "route_timeout": "路由接口超时", "route_failed": "路由查询失败", "budget": "本轮核对超时",
     "default_direct": "默认直连", "direct": "直连", "blocked": "阻断",
     "ambiguous": "出口不确定", "domain": "域名待确认", "nonpublic": "非公网地址",
@@ -151,6 +154,7 @@ def subscription_qr(url, side=350, density=1.0):
 
 class PanelInventory(QWidget):
     proxy_links_changed = Signal(object)
+    region_preview = Signal(object, object)
 
     def __init__(self, *, geo=None, ssh_context=None, provisioning=None):
         super().__init__()
@@ -160,6 +164,9 @@ class PanelInventory(QWidget):
         self.ssh_context = ssh_context
         self.geo_wait_for_clients = False
         self.geo_worker = None
+        self.region_preview.connect(self.show_region_preview)
+        self.next_inspection = 0
+        self.force_inspection = False
         self.geo_cache = {}
         self.geo_stamp = None
         self.geo_cancel = None
@@ -245,7 +252,7 @@ class PanelInventory(QWidget):
         self.client_timer.timeout.connect(self.load)
         self.geo_timer = QTimer(self, interval=500)
         self.geo_timer.timeout.connect(self.geo_tick)
-        self.refresh.clicked.connect(self.refresh_clients)
+        self.refresh.clicked.connect(lambda: self.refresh_clients(force=True))
         self.rename_button.clicked.connect(self.prepare_rename)
         self.add_client.clicked.connect(self.prepare_create)
         self.previous.clicked.connect(lambda: self.change_page(-1))
@@ -470,10 +477,16 @@ class PanelInventory(QWidget):
             self.startup_geo = self.geo is not None
             self.refresh_clients()
 
-    def refresh_clients(self):
+    def request_link_refresh(self):
+        if self.geo is not None and self.geo_worker is None and not self.startup_geo:
+            self.geo_pending = True
+            self.geo_retry_at = 0
+
+    def refresh_clients(self, *, force=False):
         if self.closing or self.job is not None or self.credentials is None:
             return
         if self.geo is not None:
+            self.force_inspection = force
             if self.geo_cancel is not None:
                 self.geo_cancel.set()
             self.geo_expected = None
@@ -610,10 +623,12 @@ class PanelInventory(QWidget):
             self.status.setText(f"共 {self.data.total} 条 · 第 {self.page} / {pages} 页 · 更新于 {local_stamp(self.stamp)}")
         self.update_buttons()
         cached = f"{self.geo_message} · 暂显示上次核对结果" if self.geo_result and self.geo_message else ""
+        if self.geo_message.startswith("正在复核"):
+            cached = self.geo_message
         failed = self.failed_regions()
         if failed and not self.geo_message:
-            reused = len(failed & self.geo_cache.keys())
-            cached = f"{len(failed)} 个节点未核实，{reused} 个暂显示上次地区，稍后自动重试"
+            estimated = sum(self.geo_result.rows[i].source == "config" for i in failed)
+            cached = f"{len(failed)} 个节点待复核，其中 {estimated} 个显示配置地址，稍后自动重试"
         stamp = f" · 核对时间 {local_stamp(self.geo_stamp)}" if self.geo_stamp else ""
         self.geo_status.setText((cached or self.geo_message or "配置代理地区已核对") + stamp)
         self.proxy_links_changed.emit(unique_proxy_links(
@@ -766,12 +781,28 @@ class PanelInventory(QWidget):
 
     def remember_regions(self, result):
         # Cached locations are display-only. Never promote them into a fresh ISP link.
-        self.geo_stamp = time()
+        self.geo_stamp = max((row.checked for row in result.rows.values() if row.checked), default=None)
         for ident, row in result.rows.items():
-            if row.ip:
-                self.geo_cache[ident] = result.users[ident], row, self.geo_stamp
+            if row.source == "config":
+                self.geo_cache.pop(ident, None)
+            elif row.ip:
+                self.geo_cache[ident] = result.users[ident], row, row.checked or time()
             elif row.status not in ROUTE_FAILURES:
                 self.geo_cache.pop(ident, None)
+
+    def show_region_preview(self, cancel, result):
+        if (self.closing or self.geo_cancel is not cancel or cancel.is_set() or not self.geo_expected
+                or self.geo_expected != (self.credentials, self.geo_signature())):
+            return
+        confirmed = attach_confirmed_ids(self.data, {user: i for i, user in result.users.items()})
+        if confirmed is None:
+            return
+        self.data = confirmed
+        self.geo_expected = (self.credentials, self.geo_signature())
+        self.geo_result = result
+        self.geo_message = "正在复核路由，配置和缓存仅供参考"
+        self.geo_stamp = max((r.checked for r in result.rows.values() if r.checked), default=None)
+        self.repaint_geo()
 
     def geo_tick(self):
         visible = self.tracking_visible()
@@ -791,17 +822,23 @@ class PanelInventory(QWidget):
                     self.data = confirmed
                     self.geo_result = result
                     self.remember_regions(result)
+                    self.next_inspection = monotonic() + 300
                     self.geo_pending = bool(self.failed_regions()) or any(
-                        finding.status in {"ambiguous", "default_direct", "direct"}
+                        finding.status in {"ambiguous", "conflict", "default_direct", "direct"}
                         and not is_relay_client(result.users[ident])
                         for ident, finding in result.rows.items()
                     )
-                    self.geo_retry_at = monotonic() + GEO_RETRY_INTERVAL if self.geo_pending else 0
+                    delay = 15 if self.failed_regions() else GEO_RETRY_INTERVAL
+                    self.geo_retry_at = monotonic() + delay if self.geo_pending else 0
                     self.geo_message = ""
                 else:
                     diagnostic = getattr(result, "diagnostic", "")
                     unavailable = {
                         "ssh_host_key_changed": "暂不可用 · SSH 主机指纹不匹配",
+                        "template_envelope": "暂不可用 · 无法读取面板配置",
+                        "template_json": "暂不可用 · 面板配置格式异常",
+                        "panel_config": "暂不可用 · 面板路由格式无法确认",
+                        "template_rejected": "暂不可用 · 面板拒绝读取当前配置",
                         "snapshot_unavailable": "暂不可用 · 无法核对 Xray 运行配置",
                         "cancelled": "本轮核对已取消",
                         "deadline": "暂不可用 · 整体核对超时",
@@ -827,6 +864,8 @@ class PanelInventory(QWidget):
             if not visible:
                 self.geo_timer.stop()
                 return
+        if self.provisioning and self.next_inspection and monotonic() >= self.next_inspection:
+            self.geo_pending = True
         if (not self.credentials or self.data is None or not self.data.rows or self.online_stale
                 or self.geo_wait_for_clients or not self.geo_pending or monotonic() < self.geo_retry_at):
             if not self.geo_wait_for_clients:
@@ -839,10 +878,26 @@ class PanelInventory(QWidget):
         credentials = self.credentials
         self.geo_expected = (credentials, self.geo_signature())
         cancel = self.geo_cancel = Event()
+        rows = self.data.rows
+        directory = self.provisioning[0] if self.provisioning else None
+        cold = self.geo_result is None
+        force, self.force_inspection = self.force_inspection, False
 
         def read():
             profile, pin = self.ssh_context()
-            result = inspect_panel(credentials, profile, pin, cancel)
+            if directory and pin and profile.endpoint:
+                def publish(preview):
+                    if not cancel.is_set() and self.ssh_context() == (profile, pin):
+                        self.region_preview.emit(cancel, preview)
+
+                cache = RouteCache(directory, credentials, pin, publish, force=force)
+                if cold:
+                    cache.preview(rows)
+                result = inspect_panel(credentials, profile, pin, cancel, cache=cache)
+                if result.status == "unavailable" and not cancel.is_set():
+                    cache.commit(result, {})
+            else:
+                result = inspect_panel(credentials, profile, pin, cancel)
             # SSH settings can change while a worker is active.
             return result if self.ssh_context() == (profile, pin) else Result("changed")
 
@@ -859,7 +914,11 @@ class PanelInventory(QWidget):
         if cached:
             detail.append(f"{GEO_STATES[match.status]} · 暂显示上次核对结果")
             match = previous[1]
-        if match and match.ip and previous and previous[0] == client.name:
+        if match and match.source == "config" and match.status in ROUTE_FAILURES:
+            detail.append(GEO_STATES[match.status])
+        if match and match.checked:
+            detail.append(f"上次核对时间：{local_stamp(match.checked)}")
+        elif match and match.ip and previous and previous[0] == client.name and match.source != "config":
             detail.append(f"上次核对时间：{local_stamp(previous[2])}")
         if match is None:
             locations = ("—", "—", self.geo_message)
@@ -872,7 +931,10 @@ class PanelInventory(QWidget):
                            f"数据库版本：{loc.version or '—'}", f"配置代理 IP：{match.ip}"))
         else:
             locations = ("—", "—", GEO_STATES.get(match.status, "暂不可用"))
-        if cached:
+        if match and match.source == "config":
+            locations = (*locations[:2], locations[2] + "（配置）")
+            detail.append("来自配置与运行出站地址，路由尚未核实")
+        elif cached or (match and match.source == "cache"):
             locations = (*locations[:2], locations[2] + "（缓存）")
         if match and match.conditional:
             detail.append("存在条件分流")
@@ -881,7 +943,7 @@ class PanelInventory(QWidget):
         if match and match.status == "default_direct":
             detail.append("未命中专属代理；启动配置默认出站为 freedom")
         if match and self.geo_message:
-            detail.append(f"{self.geo_message} · 上次核对结果")
+            detail.append(self.geo_message)
         detail.extend(("常规公网流量的配置代理位置，并非实测最终出口。",
                        f"3X-UI 原始备注：{client.comment or '—'}"))
         return locations, "<qt>" + "<br>".join(escape(x) for x in detail) + "</qt>"

@@ -6,7 +6,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from proxy_manager.provider.proxy_cheap import supplier
 from proxy_manager.display_labels import status_label
-from proxy_manager.services.geoip import IP2_OFFLINE, normalize_ip, proxy_location_fields
+from proxy_manager.services.geoip import IP2_OFFLINE, proxy_location_fields
+from proxy_manager.services.panel_proxy_links import match_proxy_rows
 from proxy_manager.storage.models import Proxy, ProxyAnnotation
 
 HEADERS = (
@@ -32,18 +33,18 @@ class ProxyTableModel(QAbstractTableModel):
         self.notify = notify
         self.geo = geo
         self.panel_links = {}
-        self.seller_addresses = set()
-        self.ambiguous_custom_addresses = set()
+        self.inventory = []
+        self.resolved = {}
 
     def labels(self, row):
         return proxy_location_fields(row, self.geo)
 
+    def set_inventory(self, rows):
+        self.inventory = rows
+        self.resolved = match_proxy_rows(rows, self.panel_links)
+
     def panel_link(self, row):
-        if supplier(row.profile_id) == "自定义代理" and row.address in self.ambiguous_custom_addresses:
-            return None
-        if supplier(row.profile_id) == "Proxy-Cheap" and row.address in self.seller_addresses:
-            return None
-        return self.panel_links.get(str(normalize_ip(row.address)))
+        return self.resolved.get(id(row))
 
     def tag_for(self, row):
         link = self.panel_link(row)
@@ -57,10 +58,11 @@ class ProxyTableModel(QAbstractTableModel):
         if links == self.panel_links:
             return False
         self.panel_links = links
+        self.resolved = match_proxy_rows(self.inventory, links)
         if self.rows:
             for column in (TAG_COLUMN, USAGE_COLUMN):
                 self.dataChanged.emit(self.index(0, column), self.index(len(self.rows) - 1, column),
-                                      [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole])
+                                      [Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.ForegroundRole])
         return True
 
     def replace(self, rows: list[Proxy]) -> None:
@@ -94,6 +96,8 @@ class ProxyTableModel(QAbstractTableModel):
             ink = {"活跃": "#087543", "系统错误": "#c12435"}.get(status_label(row.status))
             return QColor(ink) if ink else None
         link = self.panel_link(row)
+        if role == Qt.ItemDataRole.ForegroundRole and column == TAG_COLUMN and link:
+            return {"config": QColor("#966200"), "cache": QColor("#536c90")}.get(link.source)
         if role == Qt.ItemDataRole.ToolTipRole and column in (COUNTRY_COLUMN, PROVINCE_COLUMN, CITY_COLUMN):
             value = self.labels(row)[column - COUNTRY_COLUMN]
             note = f"来源：{IP2_OFFLINE}" if value else f"{IP2_OFFLINE} 暂无此字段。"

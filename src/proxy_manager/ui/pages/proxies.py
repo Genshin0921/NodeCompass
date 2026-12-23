@@ -1,4 +1,3 @@
-from collections import Counter
 from datetime import date
 
 from PySide6.QtCore import QModelIndex, Qt, QTimer, Signal
@@ -114,9 +113,7 @@ class ProxiesPage(QWidget):
             if row.expires_on and row.expires_on < date.today():
                 row.status = "expired"
         self.all_rows.extend(custom)
-        counts = Counter(row.address for row in self.all_rows)
-        self.model.ambiguous_custom_addresses = {row.address for row in custom if counts[row.address] > 1}
-        self.model.seller_addresses = {row.address for row in self.all_rows if row.profile_id == profile_id}
+        self.model.set_inventory(self.all_rows)
         self.refresh_country_choices()
         self._facet(self.status, "全部状态", {status_label(row.status) for row in self.all_rows})
         self.apply_filters()
@@ -166,7 +163,7 @@ class ProxiesPage(QWidget):
         previous = self.selected_proxy()
         rows = self.query.filter(
             self.all_rows, self.search.text(), self.country.currentData() or "",
-            self.status.currentData() or "", geo=self.geo, panel_links=self.model.panel_links,
+            self.status.currentData() or "", geo=self.geo, panel_links=self.model.panel_links, link_for=self.model.panel_link,
         )
         if self.vendor.currentData():
             rows = [row for row in rows if supplier(row.profile_id) == self.vendor.currentData()]

@@ -12,14 +12,14 @@ class ProxyQuery:
         return self.repository.list_proxies(profile_id) if profile_id else []
 
     @staticmethod
-    def filter(rows: list[Proxy], search: str, country: str, status: str, *, geo=None, panel_links=None) -> list[Proxy]:
+    def filter(rows: list[Proxy], search: str, country: str, status: str, *, geo=None, panel_links=None, link_for=None) -> list[Proxy]:
         query = search.strip().casefold()
         country = country_label(country)
         status = status_label(status)
         result = []
         for row in rows:
             displayed_country, province, city = proxy_location_fields(row, geo)
-            link = panel_links.get(str(normalize_ip(row.address))) if panel_links else None
+            link = link_for(row) if link_for else (panel_links or {}).get(str(normalize_ip(row.address)))
             if country and displayed_country != country:
                 continue
             if status and status_label(row.status) != status:

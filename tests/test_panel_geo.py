@@ -37,7 +37,18 @@ def scenario():
         nonlocal new_votes
         path = req.url.path.split("/panel/api/")[1]
         observed.append((req.method, path))
-        if path == "clients/list":
+        if path == "xray/":
+            assert req.method == "POST" and not req.content
+            config = deepcopy(getattr(options, "template", None))
+            if config is None:
+                config = {"routing": {"rules": snapshot["rules"]}, "outbounds": [
+                    {"tag": tag, "protocol": protocol, "settings": {"servers": [
+                        {"address": address, "port": port} for address, port in servers]}}
+                    for tag, protocol, servers, _ in snapshot["disk"]]}
+            if getattr(options, "panel_change", False) and observed.count(("POST", "xray/")) > 1:
+                config["routing"]["rules"] = []
+            obj = {"xraySetting": json.dumps(config)}
+        elif path == "clients/list":
             obj = [{"id": n, "email": u, "inboundIds": [7]} for n, u in enumerate(users, 1)]
         elif path == "inbounds/list/slim":
             obj = [{"id": 7, "tag": "test-in", "enable": True, "settings": {
@@ -53,7 +64,7 @@ def scenario():
                 raise httpx.ReadTimeout("fixture")
             if n == 23:
                 new_votes += 1
-            matched = n <= 22 or options.live_new and (not options.live_flaps or new_votes <= 2)
+            matched = n <= getattr(options, "matched_count", 22) or options.live_new and (not options.live_flaps or new_votes <= 2)
             obj = {"matched": matched, "outboundTag": f"proxy-{n}" if matched else ""}
         else:
             pytest.fail("unexpected RPC method")
@@ -78,10 +89,13 @@ def scenario():
         def close(self):
             observed.append("closed")
 
-    def run():
+    options.users = users
+    options.snapshot = snapshot
+
+    def run(cache=None):
         return inspect_panel(PanelCredentials("https://example.test", "fixture-token"),
                              SimpleNamespace(endpoint="local-fixture"), "approved", Event(),
-                             ssh_factory=Pinned, read_auth=lambda _: "local-fixture", transport=httpx.MockTransport(handler))
+                             cache=cache, ssh_factory=Pinned, read_auth=lambda _: "local-fixture", transport=httpx.MockTransport(handler))
     return run, options, observed
 
 

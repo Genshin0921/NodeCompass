@@ -378,6 +378,7 @@ class MainWindow(QMainWindow):
 
     def sync_finished(self, results) -> None:
         self.reload()
+        self.panel.inventory.request_link_refresh()
         self.statusBar().showMessage("    ".join(
             f"{name} · {self.sync_message(result)}" for name, result in results.items()))
 

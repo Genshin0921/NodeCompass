@@ -96,6 +96,10 @@ class Finding:
     conditional: bool = False
     outbound_tag: str = ""
     live_only: bool = False
+    source: str = "verified"
+    checked: float = 0
+    protocol: str = field(default="", compare=False)
+    port: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True)
@@ -133,7 +137,7 @@ def classify(outbound, conditional=False):
         raw = raw[1:-1]
     ip = normalize_ip(raw)
     if ip is not None:
-        return Finding("located", str(ip), conditional) if public_ip(ip) else Finding("nonpublic", conditional=conditional)
+        return Finding("located", str(ip), conditional, protocol=outbound.protocol, port=port) if public_ip(ip) else Finding("nonpublic", conditional=conditional)
     try:
         domain = raw.removesuffix(".").encode("idna").decode("ascii")
     except UnicodeError:
@@ -146,7 +150,7 @@ def classify(outbound, conditional=False):
 
 
 def ordinary_route(rules, user, inbound):
-    """Conservative ordered check of disk rules for ordinary public TLS.
+    """Conservative ordered check of panel rules for ordinary public TLS.
 
     A selector that could split this class before a definite match is not
     resolved by trying a few targets. Private-IP/other-protocol exceptions
@@ -238,7 +242,49 @@ def _route_votes(read, requests, deadline):
         return dict(zip(requests, pool.map(probe, requests.values()), strict=True))
 
 
-def inspect_panel(credential, profile, pin, cancel, *, ssh_factory=SshClient, transport=None, read_auth=ssh_auth):
+def _panel_routes(credential, session):
+    """Only retain routing selectors and endpoint metadata, never account fields."""
+    # Reuse the fixed read endpoint and its nested JSON decoder.
+    from proxy_manager.provider.panel_provision import _template
+
+    config = _template(credential, session).config
+    routing, outbounds = config.get("routing"), config.get("outbounds")
+    if (not isinstance(routing, dict) or not isinstance(routing.get("rules"), list)
+            or len(routing["rules"]) > 2048 or not isinstance(outbounds, list)
+            or not 0 < len(outbounds) <= 512):
+        raise ReadError("panel_config")
+    rules, endpoints = [], []
+    selectors = {"user", "inboundTag", "protocol", "ip", "domain"}
+    known = selectors | {"type", "enabled", "ruleTag", "network", "port", "outboundTag", "balancerTag"}
+    for rule in routing["rules"]:
+        if not isinstance(rule, dict) or type(rule.get("enabled", True)) is not bool:
+            raise ReadError("panel_config")
+        if rule.get("enabled") is False:
+            continue
+        for key in selectors:
+            if key in rule and (not isinstance(rule[key], list) or not all(_label(v) for v in rule[key])):
+                raise ReadError("panel_config")
+        item = {k: rule[k] for k in known if k in rule}
+        item["unsupported"] = bool(rule.keys() - known) or rule.get("type", "field") != "field"
+        rules.append(item)
+    for outbound in outbounds:
+        if not isinstance(outbound, dict) or not _label(outbound.get("tag")):
+            raise ReadError("panel_config")
+        protocol = outbound.get("protocol")
+        servers = []
+        if protocol in ("socks", "http"):
+            settings = outbound.get("settings") or {}
+            raw = settings.get("servers") if isinstance(settings, dict) else None
+            if isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], dict):
+                servers.append((raw[0].get("address"), raw[0].get("port")))
+        stream = outbound.get("streamSettings") or {}
+        opts = (stream.get("sockopt") or {}) if isinstance(stream, dict) else None
+        chain = bool(outbound.get("proxySettings") or not isinstance(opts, dict) or opts.get("dialerProxy"))
+        endpoints.append((outbound["tag"], protocol, servers, chain))
+    return rules, _outbounds(endpoints), bool(routing.get("script"))
+
+
+def inspect_panel(credential, profile, pin, cancel, *, ssh_factory=SshClient, transport=None, read_auth=ssh_auth, cache=None):
     """Fail closed: a failed/changed refresh returns no old mappings."""
     if pin is None or not profile.endpoint:
         return Result("ssh_unavailable")
@@ -264,43 +310,73 @@ def inspect_panel(credential, profile, pin, cancel, *, ssh_factory=SshClient, tr
         before = _snapshot(client)
         live, disk = _outbounds(before["runtime"]), _outbounds(before["disk"])
         default_tag = before["disk"][0][0] if disk else None
+        check()
+        panel = _panel_routes(credential, session)
+        rules, configured, scripted = panel
+        evidence = dict(before, rules=rules)
         clients = inventory(read)
         stop = started + inspection_budget(len(clients))
         # Leave time to reconcile the roster and both SSH snapshots.
         route_deadline = stop - 20
+        signatures = {}
+        provisional = {}
         tasks = {}
         plans = {}
         findings = {}
         live_checks = {}
         for ident, (user, tags) in clients.items():
             check()
-            if len(tags) != 1 or before["script"]:
+            if len(tags) != 1 or scripted or before["script"]:
                 findings[ident] = Finding("ambiguous")
                 continue
             tag = tags[0]
-            expected, conditional = ordinary_route(before["rules"], user, tag)
+            expected, conditional = ordinary_route(rules, user, tag)
             if expected == "ambiguous":
                 findings[ident] = Finding("ambiguous", conditional=True)
                 continue
+            if expected and (expected not in configured or expected not in live):
+                findings[ident] = Finding("conflict")
+                continue
+            if expected and configured[expected] != live[expected]:
+                findings[ident] = Finding("conflict")
+                continue
+            if cache and expected:
+                outbound = live.get(expected)
+                candidate = classify(outbound, conditional)
+                if candidate.ip:
+                    signature = cache.signature(evidence, user, tag, expected, outbound)
+                    signatures[ident] = signature
+                    hit = cache.lookup(ident, user, signature)
+                    if hit and hit.ip == candidate.ip:
+                        findings[ident] = replace(hit, outbound_tag=expected)
+                        continue
+                    provisional[ident] = replace(candidate, source="config", outbound_tag=expected)
             tasks[ident] = user, tag
             plans[ident] = expected, conditional
+        if cache and tasks:
+            check()
+            preview = {i: findings.get(i) or provisional.get(i) or Finding("pending") for i in clients}
+            cache.publish(Result("ok", preview, {i: value[0] for i, value in clients.items()}))
         for ident, votes in _route_votes(read, tasks, route_deadline).items():
             if isinstance(votes, str):
-                findings[ident] = Finding(votes)
+                # The matching panel and runtime address is still useful as configuration evidence.
+                findings[ident] = (replace(provisional[ident], status=votes)
+                                   if ident in provisional else Finding(votes))
                 continue
             user, tag = tasks[ident]
             expected, conditional = plans[ident]
             if votes != {expected}:
                 # The running core can gain per-client routes after startup.
                 # Accept only a consistent live decision with a known, simple
-                # proxy when the file has no explicit matching rule.
+                # proxy when the panel has no explicit matching rule.
                 selected = next(iter(votes)) if len(votes) == 1 else None
                 finding = classify(live.get(selected), conditional=True)
-                if expected is None and selected not in {None, "ambiguous"} and finding.status == "located":
+                if (expected is None and selected not in {None, "ambiguous"} and finding.status == "located"
+                        and (selected not in configured or configured[selected] == live[selected])):
                     findings[ident] = replace(finding, outbound_tag=selected, live_only=True)
                     live_checks[ident] = (user, tag, selected)
                 else:
-                    findings[ident] = Finding("ambiguous", conditional=True)
+                    findings[ident] = Finding("conflict" if expected else "ambiguous", conditional=True)
             elif expected is None:
                 cfg = live.get(default_tag)
                 state = ("default_direct" if before["started_from_file"] and cfg is not None
@@ -317,6 +393,9 @@ def inspect_panel(credential, profile, pin, cancel, *, ssh_factory=SshClient, tr
                 findings[ident] = Finding(votes)
             elif votes != {live_checks[ident][2]}:
                 findings[ident] = Finding("ambiguous", conditional=True)
+        check()
+        if _panel_routes(credential, session) != panel:
+            return cache.commit(Result("changed"), {}) if cache else Result("changed")
         second = _snapshot(client)
         check()
         result = reconcile(before, second, clients, again, findings)
@@ -325,6 +404,12 @@ def inspect_panel(credential, profile, pin, cancel, *, ssh_factory=SshClient, tr
                 findings[i].status in ROUTE_FAILURES for i in tasks):
             reason = "deadline" if "budget" in failures else "timeout" if "route_timeout" in failures else "route_failed"
             return Result("unavailable", diagnostic=reason)
+        if cache and not cancel.is_set():
+            for ident, finding in result.rows.items():
+                if finding.live_only and finding.ip:
+                    # Startup preview only. Always repeat live-only route checks.
+                    signatures[ident] = "live-only"
+            return cache.commit(result, signatures)
         return result
     except (ReadError, PanelError, SshError) as error:
         return Result("unavailable", diagnostic=str(error))
