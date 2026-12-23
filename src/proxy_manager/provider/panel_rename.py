@@ -94,6 +94,16 @@ def _traffic(credentials, name, session):
 def _body(record, name):
     # GET returns the database id as id and the protocol UUID as uuid.
     data = dict(record, email=name)
+    # 3X-UI 3.7.0 stores allowedIPs as CSV but accepts a string array on update.
+    allowed = data.pop("allowedIPs", None)
+    if allowed is not None:
+        if isinstance(allowed, str):
+            allowed = allowed.split(",")
+        if not isinstance(allowed, list) or not all(isinstance(v, str) for v in allowed):
+            raise PanelError("rename_identity")
+        entries = [v.strip() for v in allowed if v.strip()]
+        if entries:
+            data["allowedIPs"] = entries
     data.pop("id", None)
     data.pop("updatedAt", None)
     if "uuid" in data:
@@ -122,6 +132,7 @@ def rename_client(credentials, selected, new, directory, *, transport=None):
             raise PanelError("rename_identity")
         if _client_record(credentials, new, session) or _traffic(credentials, new, session) is not None:
             raise PanelError("rename_conflict")
+        payload = _body(record, new)
         before = _template(credentials, session)
         bridge, final, tag = plan_routes(before, old, new, inbound.tag)
         stats = _traffic(credentials, old, session)
@@ -153,7 +164,7 @@ def rename_client(credentials, selected, new, directory, *, transport=None):
         # before deciding whether any further configuration change is safe.
         try:
             response = _get_json(credentials, "clients/update/" + quote(old, safe=""), method="POST",
-                                 json_body=_body(record, new), session=session)
+                                 json_body=payload, session=session)
         except PanelError:
             response = None
         try:
@@ -166,7 +177,7 @@ def rename_client(credentials, selected, new, directory, *, transport=None):
                 raise PanelError("rename_review")
             current, attached = _client_details(credentials, new, session)
             if (attached != ids or current.get("id") != record["id"]
-                    or _body(current, current.get("email")) != _body(record, new)):
+                    or _body(current, current.get("email")) != payload):
                 raise PanelError("rename_review")
             latest = _traffic(credentials, new, session)
             if (not latest or latest["id"] != stats["id"]

@@ -23,6 +23,7 @@ class RenamePanel(PanelFixture):
         self.config["routing"]["rules"].insert(1, rule)
         self.record = dict(client, uuid=client["id"], id=42, subId="stable", inboundIds=[2],
                            createdAt=456, updatedAt=590, limitHwid=2)
+        self.submitted = None
         self.upload = 300
         self.mode = ""
 
@@ -39,7 +40,7 @@ class RenamePanel(PanelFixture):
         if route == "clients/update/" + OLD:
             assert request.method == "POST"
             self.writes.append(route)
-            data = json.loads(request.content)
+            data = self.submitted = json.loads(request.content)
             assert data["id"] == self.record["uuid"] and data["subId"] == "stable"
             assert data["created_at"] == 456 and data["limitHwid"] == 2
             assert data["trafficResetDay"] == 8 and data["email"] == NEW
@@ -126,3 +127,29 @@ def test_rename_button(qtbot, monkeypatch, tmp_path):
     qtbot.waitUntil(lambda: page.job is None)
     assert calls == [(CREDENTIALS, SELECTED, NEW, tmp_path)]
     assert "已重命名" in page.create_status.text()
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("", None), (None, None), ([], None), (" , ", None),
+    ("192.0.2.1/32", ["192.0.2.1/32"]),
+    ("192.0.2.1/32, , 2001:db8::1/128", ["192.0.2.1/32", "2001:db8::1/128"]),
+    (["192.0.2.1/32", "2001:db8::1/128"], ["192.0.2.1/32", "2001:db8::1/128"]),
+])
+def test_allowed_ips_update_format(tmp_path, value, expected):
+    panel = RenamePanel()
+    panel.record["allowedIPs"] = value
+    assert panel.rename(tmp_path)
+    if expected is None:
+        assert "allowedIPs" not in panel.submitted
+    else:
+        assert panel.submitted["allowedIPs"] == expected
+    assert panel.record["allowedIPs"] == value
+
+
+@pytest.mark.parametrize("value", [42, {}, ["192.0.2.1/32", None]])
+def test_invalid_allowed_ips_stops_before_route_write(tmp_path, value):
+    panel = RenamePanel()
+    panel.record["allowedIPs"] = value
+    with pytest.raises(PanelError, match="rename_identity"):
+        panel.rename(tmp_path)
+    assert not panel.writes
