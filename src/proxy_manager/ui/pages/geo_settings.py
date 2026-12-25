@@ -1,9 +1,10 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import QFileDialog, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from proxy_manager.branding import APP_ENGLISH_NAME
+from proxy_manager.ui.city_names_dialog import CityNamesDialog
 from proxy_manager.ui.workers import Worker
 
 
@@ -32,13 +33,36 @@ class GeoSettings(QWidget):
         explanation.setWordWrap(True)
         self.select = QPushButton("从本地导入新版 IP2Location LITE DB3 (.BIN)…")
         self.select.clicked.connect(self.choose)
+        self.manage = QPushButton("管理中文地名")
+        self.manage.clicked.connect(self.manage_names)
+        if geo.names.damaged:
+            self.message.setText("本地地名词表读取失败，已保留原文件并使用内置译名。")
+            self.manage.setEnabled(False)
         layout = QVBoxLayout(self)
-        for child in (self.info, explanation, attribution, self.select, self.message):
+        for child in (self.info, explanation, attribution):
             layout.addWidget(child)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.manage)
+        buttons.addWidget(self.select)
+        layout.addLayout(buttons)
+        layout.addWidget(self.message)
         layout.addStretch()
         self.timer = QTimer(self, interval=100)
         self.timer.timeout.connect(self.finish)
         self.show_version()
+
+    def manage_names(self):
+        dialog = CityNamesDialog(self.geo, self)
+        if dialog.exec():
+            self.changed.emit()
+            self.message.setText("已更新 ISP 代理和 3X-UI 的中文地名。")
+        dialog.deleteLater()
+
+    def flush_names(self):
+        try:
+            self.geo.flush_names()
+        except (OSError, ValueError):
+            self.message.setText("暂时无法保存新发现的地名，请检查本地数据目录。")
 
     def show_version(self):
         state = self.geo.version or {"missing": "未找到数据库", "invalid": "数据库不可读取"}.get(

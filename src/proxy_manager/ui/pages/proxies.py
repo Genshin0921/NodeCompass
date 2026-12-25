@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 
 from proxy_manager.provider.proxy_cheap import CUSTOM_PROFILE, supplier
 from proxy_manager.display_labels import natural_key, status_label
+from proxy_manager.services.expiry import FILTERS, days_left, matches
 from proxy_manager.services.proxy_query import ProxyQuery
 from proxy_manager.storage.models import Proxy
 from proxy_manager.ui.proxy_details_dialog import ProxyDetailsDialog
@@ -39,6 +40,9 @@ class ProxiesPage(QWidget):
             self.vendor.addItem(name, name)
         self.country = QComboBox()
         self.status = QComboBox()
+        self.expiry = QComboBox()
+        for mode, title in FILTERS:
+            self.expiry.addItem(title, mode)
         self.sync_button = QPushButton("同步代理")
         self.purchase_button = QPushButton("购买 ISP 代理")
         self.custom_button = QPushButton("添加自定义代理")
@@ -74,7 +78,7 @@ class ProxiesPage(QWidget):
         self.table.selectionModel().selectionChanged.connect(self.update_selection)
 
         filters = QHBoxLayout()
-        for widget in (self.search, self.vendor, self.country, self.status):
+        for widget in (self.search, self.vendor, self.country, self.status, self.expiry):
             filters.addWidget(widget)
         self.actions = QHBoxLayout()
         for button in (
@@ -97,6 +101,7 @@ class ProxiesPage(QWidget):
         self.vendor.currentIndexChanged.connect(self.apply_filters)
         self.country.currentIndexChanged.connect(self.apply_filters)
         self.status.currentIndexChanged.connect(self.apply_filters)
+        self.expiry.currentIndexChanged.connect(self.apply_filters)
         self.sync_button.clicked.connect(self.sync_requested)
         self.purchase_button.clicked.connect(self.purchase_requested)
         self.custom_button.clicked.connect(self.custom_requested)
@@ -122,6 +127,7 @@ class ProxiesPage(QWidget):
         self._facet(self.country, "全部国家", {self.model.labels(row)[0] for row in self.all_rows})
 
     def refresh_geo(self):
+        self.table.viewport().update()
         self.refresh_country_choices()
         self.apply_filters()
 
@@ -159,6 +165,17 @@ class ProxiesPage(QWidget):
                                                  or first.column() == self.sort_column == TAG_COLUMN):
             QTimer.singleShot(0, self, self.apply_filters)
 
+    def show_expiry(self, mode):
+        for combo in (self.vendor, self.status, self.country):
+            combo.setCurrentIndex(0)
+        self.search.clear()
+        self.expiry.setCurrentIndex(self.expiry.findData(mode))
+        self.sort_column = EXPIRY_COLUMN
+        self.sort_order = Qt.SortOrder.DescendingOrder if mode == "expired" else Qt.SortOrder.AscendingOrder
+        self.table.horizontalHeader().setSortIndicator(self.sort_column, self.sort_order)
+        self.apply_filters()
+        self.table.scrollToTop()
+
     def apply_filters(self) -> None:
         previous = self.selected_proxy()
         rows = self.query.filter(
@@ -167,6 +184,9 @@ class ProxiesPage(QWidget):
         )
         if self.vendor.currentData():
             rows = [row for row in rows if supplier(row.profile_id) == self.vendor.currentData()]
+        if mode := self.expiry.currentData():
+            today = date.today()
+            rows = [row for row in rows if matches(days_left(row.expires_on, today), mode)]
         key = {TAG_COLUMN: lambda row: natural_key(tag) if (tag := self.model.tag_for(row)) else None,
                USAGE_COLUMN: self.model.usage_bytes_for,
                EXPIRY_COLUMN: lambda row: row.expires_on}[self.sort_column]

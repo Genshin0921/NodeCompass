@@ -21,7 +21,11 @@ class GeneralSettings(QWidget):
         self.close_status = QLabel()
         self.close_status.setWordWrap(True)
 
+        self.expiry_notify = QCheckBox("每天通过 Windows 提醒一次（软件运行时）")
+        self.expiry_notify.setChecked(self.preferences.value("expiry_notify", True, type=bool))
+        self.expiry_notify.toggled.connect(lambda enabled: self.preferences.setValue("expiry_notify", enabled))
         form = QFormLayout()
+        form.addRow("代理到期提醒", self.expiry_notify)
         form.addRow("开机自启动", self.auto_start)
         form.addRow("", self.startup_status)
         form.addRow("点击关闭按钮", self.close_choice)

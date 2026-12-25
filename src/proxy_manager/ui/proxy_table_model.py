@@ -6,6 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from proxy_manager.provider.proxy_cheap import supplier
 from proxy_manager.display_labels import status_label
+from proxy_manager.services.expiry import describe
 from proxy_manager.services.geoip import IP2_OFFLINE, proxy_location_fields
 from proxy_manager.services.panel_proxy_links import match_proxy_rows
 from proxy_manager.storage.models import Proxy, ProxyAnnotation
@@ -92,6 +93,11 @@ class ProxyTableModel(QAbstractTableModel):
             return None
         column = index.column()
         row = self.rows[index.row()]
+        if column == EXPIRY_COLUMN and role in (Qt.ItemDataRole.ForegroundRole, Qt.ItemDataRole.ToolTipRole):
+            color, hint = describe(row.expires_on)
+            if role == Qt.ItemDataRole.ToolTipRole:
+                return hint
+            return QColor(color) if color else None
         if role == Qt.ItemDataRole.ForegroundRole and column == HEADERS.index("状态"):
             ink = {"活跃": "#087543", "系统错误": "#c12435"}.get(status_label(row.status))
             return QColor(ink) if ink else None
@@ -102,6 +108,8 @@ class ProxyTableModel(QAbstractTableModel):
             value = self.labels(row)[column - COUNTRY_COLUMN]
             note = f"来源：{IP2_OFFLINE}" if value else f"{IP2_OFFLINE} 暂无此字段。"
             if column == CITY_COLUMN:
+                if self.geo and getattr(self.geo.lookup(row.address), "custom_city", False):
+                    note += " · 本地自定义译名"
                 note += f"\n原手工地区：{row.region or '—'}（双击编辑备注，不覆盖离线城市）"
             return note
         if role == Qt.ItemDataRole.ToolTipRole and column == TAG_COLUMN:

@@ -7,3 +7,7 @@ Babel==2.18.0
 paramiko==5.1.0
 qrcode==8.2
 IP2Location==8.11.0
+
+openpyxl==3.1.5
+et_xmlfile==2.0.0
+defusedxml==0.7.1

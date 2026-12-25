@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
+from proxy_manager.services.expiry import COLORS, FILTERS
 from proxy_manager.provider.kiwivm_client import KiwiVMEndpoint
 from .glass import Trend, symbol
 from .cards import card, display_gb, text_label
@@ -34,6 +35,20 @@ class Dashboard(QScrollArea):
         layout.setContentsMargins(2, 2, 8, 2)
         layout.setSpacing(14)
 
+        reminders = QFrame()
+        reminders.setProperty("role", "card")
+        bar = QHBoxLayout(reminders)
+        bar.setContentsMargins(14, 7, 14, 7)
+        self.expiry_buttons = {}
+        for mode, title in FILTERS:
+            button = QPushButton()
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setToolTip("点击查看对应代理。按本机日期计算，7 天内包含 3 天内及今天到期的代理。")
+            button.setStyleSheet(f"color:{COLORS.get(mode, '#145399')};font-weight:600;")
+            self.expiry_buttons[mode] = button
+            bar.addWidget(button, 1)
+        self.show_expiry({})
+        layout.addWidget(reminders)
         strip = QFrame()
         strip.setProperty("role", "card")
         metrics = QHBoxLayout(strip)
@@ -177,6 +192,11 @@ class Dashboard(QScrollArea):
             first = monitor.points[0].timestamp if monitor.points else now
             start = max(now - 900, min(now - 60, first))
             self.chart.update_series(monitor.points, 12, bounds=(start, now))
+
+    def show_expiry(self, counts):
+        for mode, title in FILTERS:
+            label = title if mode else "ISP 代理"
+            self.expiry_buttons[mode].setText(f"{label}   {counts.get(mode, 0)}")
 
     def show_billing(self, panel):
         service_stamp, service = panel.latest_kiwi.get(KiwiVMEndpoint.SERVICE_INFO, (None, {}))

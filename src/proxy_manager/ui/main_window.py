@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from datetime import date
 from ctypes.wintypes import MSG
 from pathlib import Path
 from threading import Event
@@ -16,6 +17,7 @@ from proxy_manager.security.credentials import CredentialError, CredentialStore
 from proxy_manager.services.cheap_checkout import CheapCheckout
 from proxy_manager.ui.cheap_purchase_dialog import CheapPurchaseDialog
 from proxy_manager.ui.pages.provider_settings import MESSAGES as CHEAP_MESSAGES
+from proxy_manager.services.expiry import counts
 from proxy_manager.services.export import ExportService
 from proxy_manager.services.geoip import GeoIP
 from proxy_manager.services.isp_checkout import ISPCheckout
@@ -136,6 +138,11 @@ class MainWindow(QMainWindow):
         self.settings.addTab(self.card_connections, "虚拟卡连接")
         self.geo_settings.changed.connect(self.refresh_geo)
         self.dashboard = Dashboard()
+        for mode, button in self.dashboard.expiry_buttons.items():
+            button.clicked.connect(lambda checked=False, key=mode: self.open_expiry(key))
+        self.expiry_timer = QTimer(self, interval=60000)
+        self.expiry_timer.timeout.connect(self.check_reminders)
+        self.expiry_timer.timeout.connect(self.geo_settings.flush_names)
         self.workspace = Workspace((("总览", self.dashboard), ("ISP代理", self.proxies), ("3X-UI", self.panel),
                                     ("搬瓦工VPS", self.vps), ("KripiCard", self.kripicard),
                                     ("历史记录", self.history), ("系统设置", self.settings)),
@@ -176,11 +183,14 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentWidget(self.settings)
 
     def refresh_on_startup(self) -> None:
+        self.expiry_timer.start()
         self.panel.start()
         self.panel.inventory.refresh_on_startup()
         self.vps.refresh_on_startup()
         self.startup_cards_pending = True
         self.start_sync("all")
+        if self.worker is None:
+            self.check_reminders()
         self.load_startup_cards()
 
     def load_startup_cards(self) -> None:
@@ -245,6 +255,31 @@ class MainWindow(QMainWindow):
     def reload(self) -> None:
         self.proxies.reload(self.profile_id, self.cheap_keys.profile_id if self.cheap_keys else None)
         self.refresh_history()
+        self.expiry_day = date.today()
+        self.dashboard.show_expiry(counts(self.proxies.all_rows, self.expiry_day))
+
+    def open_expiry(self, mode):
+        self.proxies.show_expiry(mode)
+        self.tabs.setCurrentWidget(self.proxies)
+
+    def check_reminders(self):
+        if self.exit_requested or self.upgrade_exit_requested:
+            return
+        today = date.today()
+        if today != self.expiry_day:
+            self.reload()
+        settings = self.general_settings
+        if not settings.expiry_notify.isChecked() or settings.preferences.value("expiry_day") == today.isoformat():
+            return
+        summary = counts(self.proxies.all_rows, today)
+        if not (summary["week"] or summary["expired"]):
+            return
+        if QSystemTrayIcon.supportsMessages() and self.show_tray():
+            self.tray.showMessage("ISP 代理到期提醒",
+                                  f"7 天内到期 {summary['week']} 条，其中 3 天内 {summary['soon']} 条。"
+                                  f"已过期 {summary['expired']} 条。")
+            settings.preferences.setValue("expiry_day", today.isoformat())
+            settings.preferences.sync()
 
     def refresh_history(self) -> None:
         profiles = [account.profile_id for account in self.accounts().values()]
@@ -378,6 +413,8 @@ class MainWindow(QMainWindow):
 
     def sync_finished(self, results) -> None:
         self.reload()
+        if self.expiry_timer.isActive():
+            self.check_reminders()
         self.panel.inventory.request_link_refresh()
         self.statusBar().showMessage("    ".join(
             f"{name} · {self.sync_message(result)}" for name, result in results.items()))
@@ -474,6 +511,8 @@ class MainWindow(QMainWindow):
             menu.addAction("退出软件", self.request_exit)
             tray.setContextMenu(menu)
             tray.activated.connect(self.tray_activated)
+            tray.messageClicked.connect(self.restore_window)
+            tray.messageClicked.connect(lambda: self.tabs.setCurrentWidget(self.dashboard))
         self.tray.show()
         return True
 
@@ -522,6 +561,8 @@ class MainWindow(QMainWindow):
             event.ignore()
             QTimer.singleShot(150, self, self.close)
             return
+        self.expiry_timer.stop()
+        self.geo_settings.flush_names()
         self.geo.close()
         if self.tray is not None:
             self.tray.hide()

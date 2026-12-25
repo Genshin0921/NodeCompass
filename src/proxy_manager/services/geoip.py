@@ -14,6 +14,7 @@ from threading import RLock
 
 from IP2Location import IP2Location
 
+from .place_names import CityNames
 from proxy_manager.display_labels import country_label
 from proxy_manager.services.geo_names_zh import CITY_NAMES, REGION_NAMES, has_han, localized_name, us_city_name
 
@@ -50,6 +51,7 @@ class Location:
     province: str = ""
     city: str = ""
     source: str = SOURCE
+    custom_city: bool = False
 
     @property
     def region(self):
@@ -167,14 +169,16 @@ class OfflineBINCache:
             key = self.version, str(ip)
             if key not in self.cache:
                 try:
-                    self.cache[key] = replace(parse_location(self.reader.get(str(ip)), str(ip), self.version),
-                                              source=self.source)
+                    self.cache[key] = self._locate(str(ip))
                 except self.errors:
                     self.cache[key] = Location("invalid", str(ip), self.version, source=self.source)
                 if len(self.cache) > max(1, self.cache_limit):
                     self.cache.popitem(last=False)
             self.cache.move_to_end(key)
             return self.cache[key]
+
+    def _locate(self, ip):
+        return replace(parse_location(self.reader.get(ip), ip, self.version), source=self.source)
 
 
 def ip2_location_data(code, country, region, city):
@@ -207,6 +211,7 @@ class IP2BINReader(IP2Location):
 
 class GeoIP(OfflineBINCache):
     def __init__(self, directory, *, source_directory=None, cache_limit=8192):
+        self.names = CityNames(directory)
         root = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[3]
         if source_directory is None:
             source_directory = root / "ip2location"
@@ -215,6 +220,26 @@ class GeoIP(OfflineBINCache):
         super().__init__(Path(directory) / "ip2location" / "active.bin", source_directory,
                          source=SOURCE, filename_pattern=r"IP2LOCATION-LITE-DB3(?:\.IPV6)?\.BIN",
                          cache_limit=cache_limit)
+
+    def _locate(self, ip):
+        data = self.reader.get(ip)
+        loc = parse_location(data, ip, self.version)
+        if not loc.country_code:
+            return loc
+        city = data["city"].get("names", {}).get("en", "")
+        region = data["subdivisions"][0].get("names", {}).get("en", "")
+        label = self.names.observe(loc.country_code, region, city)
+        return replace(loc, city=label, custom_city=True, source=SOURCE + " · 本地自定义译名") if label else loc
+
+    def save_names(self, changes):
+        with self.lock:
+            self.names.save(changes)
+            self.cache.clear()
+
+    def flush_names(self):
+        with self.lock:
+            if self.names.dirty:
+                self.names.save({})
 
     def _open(self, path):
         reader = IP2BINReader()
